@@ -1,6 +1,4 @@
-"""WordprocessingML construction helpers: namespaces, oxml expressions, unit
-conversions, and the colwidths track-list parser. Builders emit children in the order callers pass
-them; oxml sorts them into schema order when they are attached."""
+"""WordprocessingML construction helpers: namespaces, oxml expressions, unit conversions, and the colwidths track-list parser. Builders emit children in the order callers pass them; oxml sorts them into schema order when they are attached."""
 import re
 from oxml import E, e, namespace_uris
 
@@ -22,8 +20,7 @@ def twips(s):
     return round(float(m[1]) * UNITS[m[2]])
 
 def parse_tracks(s):
-    """Parse a colwidths track list into (kind, value) pairs: ('dxa', twips) for lengths,
-    ('fr', share) for fr units. E.g. '10em 3fr 7fr' -> [('dxa',2200),('fr',3.0),('fr',7.0)]"""
+    """Parse a colwidths track list into (kind, value) pairs: ('dxa', twips) for lengths, ('fr', share) for fr units. E.g. '10em 3fr 7fr' -> [('dxa',2200),('fr',3.0),('fr',7.0)]"""
     def _track(tok):
         m = re.fullmatch(r'([\d.]+)fr', tok)
         return ('fr', float(m[1])) if m else ('dxa', twips(tok))

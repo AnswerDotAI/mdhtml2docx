@@ -23,9 +23,7 @@ _ULINE = dict(solid='single', wavy='wave', double='double', dotted='dotted', das
 def _hx(c): return c.lstrip('#').upper()
 
 def theme_styles(theme):
-    """w:style elements for fastpylight `theme`: one Hl* character style per scope (id 'HlKeywordFunction'
-    for scope 'keyword.function', reversibly), plus a Source Code paragraph style carrying the theme's
-    code-block background and default color (mirroring the template's, so later-wins merge replaces it)"""
+    """w:style elements for fastpylight `theme`: one Hl* character style per scope (id 'HlKeywordFunction' for scope 'keyword.function', reversibly), plus a Source Code paragraph style carrying the theme's code-block background and default color (mirroring the template's, so later-wins merge replaces it)"""
     from fastpylight import theme_colors
     from .wml import e
     tc = theme_colors(theme)

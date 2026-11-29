@@ -7,8 +7,7 @@ except ImportError: tokenize = None
 __all__ = ['segments']
 
 def segments(code, lang):
-    """Split `code` into [(text, scope)] using fastpylight's byte-offset tokens, or None when
-    fastpylight or `lang` is unavailable (caller then emits plain runs)"""
+    """Split `code` into [(text, scope)] using fastpylight's byte-offset tokens, or None when fastpylight or `lang` is unavailable (caller then emits plain runs)"""
     if tokenize is None or not lang: return None
     try: toks = tokenize(code, lang)
     except ValueError: return None

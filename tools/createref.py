@@ -1,12 +1,7 @@
 #!/usr/bin/env python
 """Generate the committed template `mdhtml2docx/templates/reference.docx` from a seed archive.
 
-The seed (`_data/empty.docx`, an empty document saved by Word for the web, with header/footer
-inserted and each kept style applied once so Word writes out its definitions) supplies theme,
-fonts, settings, and Word's own definitions for the styles we keep; this script strips styles.xml
-to exactly what STYLE_MAP needs, patches Quote for blockquote semantics (left indent, not Word's
-centering), authors the definitions Word leaves latent, scrubs personal metadata, and
-self-verifies: document validation and every STYLE_MAP name defined."""
+The seed (`_data/empty.docx`, an empty document saved by Word for the web, with header/footer inserted and each kept style applied once so Word writes out its definitions) supplies theme, fonts, settings, and Word's own definitions for the styles we keep; this script strips styles.xml to exactly what STYLE_MAP needs, patches Quote for blockquote semantics (left indent, not Word's centering), authors the definitions Word leaves latent, scrubs personal metadata, and self-verifies: document validation and every STYLE_MAP name defined."""
 from oxml import Document, Tree, e, w
 from mdhtml2docx.styles import STYLE_MAP, style_id
 from mdhtml2docx.wml import W

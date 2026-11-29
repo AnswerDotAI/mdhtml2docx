@@ -6,9 +6,7 @@ from macscript.word import TIMEOUT, _val, word, open_doc, doc_text, close_doc, d
 
 def check_docx(path, timeout=10):
     """Word acceptance check for a docx in a folder Word can access, such as _data.
-    Return (status, details): invalid for oxml errors, clean for an ordinary open, recovered for a
-    repaired copy, or corrupt for a blocked open. Details are errors/dialog messages or body text.
-    Closes what it opened."""
+    Return (status, details): invalid for oxml errors, clean for an ordinary open, recovered for a repaired copy, or corrupt for a blocked open. Details are errors/dialog messages or body text. Closes what it opened."""
     try: issues = Document.open(path).validate()['issues']
     except (ValueError, OSError) as error: return 'invalid', str(error)
     if issues: return 'invalid', issues
