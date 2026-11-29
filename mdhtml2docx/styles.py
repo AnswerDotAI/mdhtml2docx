@@ -1,5 +1,16 @@
-"Style names and the reference template. STYLE_MAP is the single source of truth for converter-emitted styles: the template defines them all, the converter emits exactly these names, and tests close the loop. The template also carries author-selectable extras (`Borderless Table`), reached only via `custom-style`/class."
+"""Style names, bundled reference template, and `fastpylight` syntax theme builders for `mdhtml2docx`.
+
+`STYLE_MAP` is the single source of truth for converter-emitted styles: the bundled template defines them all and the converter emits those exact names. Use `theme_ref` to write a `fastpylight` syntax theme as a standalone `.docx` for inspection or editing in Word, or `theme_styles` to build `w:style` elements directly.
+
+```python
+theme_ref("dracula", "dracula.docx")
+```
+"""
+# - order: 2
+# - title: Reference styles and themes
+
 from importlib.resources import files
+from pathlib import Path
 
 __all__ = ['STYLE_MAP', 'style_id', 'ref_path', 'theme_styles', 'theme_ref']
 
@@ -9,11 +20,20 @@ STYLE_MAP = dict(  # chkstyle: ignore-node
     compact='Compact', hyperlink='Hyperlink', list='List Paragraph', dt='Definition Term', dd='Definition',
     caption='caption', footnotetext='footnote text', footnoteref='footnote reference', table='Table Grid')
 
-def style_id(name):
-    "Word style id for style `name`: title-cased, spaces dropped ('Body Text' -> 'BodyText', 'heading 1' -> 'Heading1')"
+def style_id(
+    name: str, # Word style display name (e.g. `'Body Text'`, `'heading 1'`)
+) -> str:      # Word style ID (`'BodyText'`, `'Heading1'`)
+    """Return the Word style ID for display `name` (title-cased with spaces removed).
+
+    ```{python}
+    assert style_id('Body Text') == 'BodyText' and style_id('heading 1') == 'Heading1'
+    ```
+    """
     return name.title().replace(' ', '')
 
-def ref_path(): return files('mdhtml2docx')/'templates'/'reference.docx'
+def ref_path(): # Traversable path to the bundled default `reference.docx` template
+    "Return the bundled default `reference.docx` template path."
+    return files('mdhtml2docx')/'templates'/'reference.docx' 
 
 
 
@@ -22,8 +42,10 @@ _ULINE = dict(solid='single', wavy='wave', double='double', dotted='dotted', das
 
 def _hx(c): return c.lstrip('#').upper()
 
-def theme_styles(theme):
-    """w:style elements for fastpylight `theme`: one Hl* character style per scope (id 'HlKeywordFunction' for scope 'keyword.function', reversibly), plus a Source Code paragraph style carrying the theme's code-block background and default color (mirroring the template's, so later-wins merge replaces it)"""
+def theme_styles(
+    theme: str, # `fastpylight` theme name (e.g. `'github_light'`, `'dracula'`)
+) -> list:      # `w:style` elements (`Source Code` plus one `Hl*` character style per syntax scope)
+    "Build `w:style` elements for `fastpylight` `theme`, including `Source Code` and one `Hl*` character style per scope."
     from fastpylight import theme_colors
     from .wml import e
     tc = theme_colors(theme)
@@ -49,8 +71,11 @@ def theme_styles(theme):
             e.sz(val=20), e.szCs(val=20)), type='paragraph', styleId='SourceCode')
     return [sc] + [sty(s, st) for s, st in sorted(tc.items())]
 
-def theme_ref(theme, dest):
-    "Write a minimal, Word-openable reference docx at `dest` carrying only `theme`'s styles, for use as a later `reference` entry"
+def theme_ref(
+    theme: str,       # `fastpylight` theme name (e.g. `'dracula'`, `'github_light'`)
+    dest: str | Path, # Destination `.docx` path
+):                    # `dest` path after saving
+    "Write a minimal, Word-openable reference `.docx` at `dest` carrying only `theme`'s syntax styles."
     from oxml import Document
     from .wml import e
     document = Document.new()

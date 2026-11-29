@@ -1,4 +1,16 @@
-"Write semantic mdhtml Documents as docx with live Word fields and styles."
+r"""Convert `mdhtml` semantic `Document` objects or symbolic MDHTML strings to styled Word `.docx` files.
+
+Headings, body text, quotes, code, captions, tables, and footnotes use named Word styles backed by `oxml`, and cross-references emit live Word `REF` and `SEQ` fields. Pass `reference` as a `.docx` path, a `fastpylight` theme name, or a list of both: the first entry supplies page setup, fonts, and base styles, and later entries overlay matching styles (defaulting to the built-in template layered with `'github_light'`).
+
+```python
+from mdhtml import parse_md
+
+doc = parse_md("# Overview\n\nSee [@sec-details].\n\n## Details {#sec-details}\n\nReady.")
+warnings = mdhtml2docx(doc, "out.docx")
+```
+"""
+# - order: 1
+# - title: Converting documents
 import re
 from pathlib import Path
 from mdhtml.export import HeadingNums, import_mdhtml
@@ -581,22 +593,27 @@ class Converter:
         return self.warnings
 
 
-def mustache_fields(node):
-    "Render a variable operation as a live Word MERGEFIELD."
-    return 'field', f'MERGEFIELD {node["name"]}'
-
-
-
-
 def mdhtml2docx(
-    mdhtml, # Semantic Document or symbolic MDHTML
-    dest, # Output docx path
-    reference=None, # Reference docx, contributor list, or default template and theme
-    base=None, # Base directory for local images
-    reftypes=None, # Additional singular/plural reference labels
-    number_headings=None, # Heading scheme; None inherits document policy, False disables
-    tmpl=None, # Structured operation renderer: text, field/control/bound tuple, or None
-    cite_style=None, # Citation style; None inherits document metadata
-):
-    "Write a semantic document as docx with native Word references; return conversion warnings."
+    mdhtml,                 # Parsed `mdhtml.Document` or symbolic MDHTML string
+    dest: str | Path,       # Output `.docx` path
+    reference=None,         # Reference `.docx`, `fastpylight` theme name, or list of contributors (defaults to built-in template + `'github_light'`)
+    base: str | Path | None = None, # Base directory for resolving relative local image paths
+    reftypes=None,          # Additional singular/plural cross-reference labels
+    number_headings=None,   # Heading numbering scheme (`None` inherits document policy; `False` disables)
+    tmpl=None,              # Structured operation renderer returning text, a field/control/bound tuple, or `None`
+    cite_style: str | None = None, # Citation style (`None` inherits document metadata)
+) -> list[str]:             # Conversion warning strings
+    "Write a semantic MDHTML document as a styled `.docx` file with live Word fields and return conversion warnings."
     return Converter(reference, base, reftypes, number_headings, tmpl).to_docx(mdhtml, dest, cite_style)
+
+
+def mustache_fields(
+    node: dict,             # Structured template operation node containing `'name'`
+) -> tuple[str, str]:       # `('field', 'MERGEFIELD <name>')` tuple for `mdhtml2docx(tmpl=...)`
+    """Render a template variable operation as a live Word `MERGEFIELD`.
+
+    ```{python}
+    assert mustache_fields({'name': 'author'}) == ('field', 'MERGEFIELD author')
+    ```
+    """
+    return 'field', f'MERGEFIELD {node["name"]}' 
