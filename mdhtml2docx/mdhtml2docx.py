@@ -438,7 +438,7 @@ class Converter:
 
     def _block(self, node, style, sid):
         kind = node['type']
-        if kind == 'paragraph':
+        if kind in ('paragraph', 'plain'):
             return [self.prose(self.bookmark(node, self.runs(node['children'], {})), style, self.custom_style(node, 'paragraph') or sid)]
         if kind == 'heading': return [self.para(self.bookmark(node, self.runs(node['children'], {})), f'h{node["level"]}')]
         if kind == 'block_quote':
