@@ -30,7 +30,7 @@ dev = [
 Homepage = "https://github.com/AnswerDotAI/mdhtml2docx"
 Documentation = "https://AnswerDotAI.github.io/mdhtml2docx/"
 
-[project.entry-points.nbdev]
+[project.entry-points.fastship]
 mdhtml2docx = "mdhtml2docx._modidx:d"
 [tool.setuptools.dynamic]
 version = { attr = "mdhtml2docx.__version__" }
