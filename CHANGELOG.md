@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.7
+
+### New Features
+
+- Support mdhtml plain block nodes inside HTML containers ([#22](https://github.com/AnswerDotAI/mdhtml2docx/pull/22)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.6
 
 ### New Features
