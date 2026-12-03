@@ -46,6 +46,7 @@ class Converter:
         self.base = Path(base or '.')
         self.warnings = []
         self.bq = 0          # blockquote nesting depth
+        self.unnumbered = self.unlisted = False
         self._bkid = 0       # bookmark id counter
         self.nums = []       # (numId, abstractNumId, start) per list instance
         self.fndefs = {}     # footnote label -> semantic blocks
@@ -432,7 +433,12 @@ class Converter:
     FIRST_AFTER = {'heading', 'block_quote', 'code_block', 'list', 'table', 'definition_list', 'thematic_break', 'math_block'}
 
     def block(self, node, style='body', sid=None):
-        out = self._block(node, style, sid)
+        cls = _classes(node) if 'attrs' in node else ()
+        prev = (self.unnumbered, self.unlisted)
+        self.unnumbered |= 'unnumbered' in cls
+        self.unlisted |= 'unlisted' in cls
+        try: out = self._block(node, style, sid)
+        finally: self.unnumbered, self.unlisted = prev
         if node['type'] in self.FIRST_AFTER: self.first = True
         return out
 
@@ -440,7 +446,10 @@ class Converter:
         kind = node['type']
         if kind in ('paragraph', 'plain'):
             return [self.prose(self.bookmark(node, self.runs(node['children'], {})), style, self.custom_style(node, 'paragraph') or sid)]
-        if kind == 'heading': return [self.para(self.bookmark(node, self.runs(node['children'], {})), f'h{node["level"]}')]
+        if kind == 'heading':
+            if self.unlisted: return [self.para(self.bookmark(node, self.runs(node['children'], {'b': True})), style)]
+            extra = [e.numPr(e.numId(val=0))] if self.unnumbered else None
+            return [self.para(self.bookmark(node, self.runs(node['children'], {})), f'h{node["level"]}', extra=extra)]
         if kind == 'block_quote':
             self.bq += 1
             try: return self.block_nodes(node['children'], 'blockquote')

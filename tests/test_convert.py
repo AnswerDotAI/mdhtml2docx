@@ -334,3 +334,16 @@ def test_template_lifecycle(tmp_path):
         assert b'<ns0:name/>' in za.read('customXml/item1.xml') and b'<ns0:sal/>' not in za.read('customXml/item1.xml')
         for name in names:
             if name != 'customXml/item1.xml': assert za.read(name) == z.read(name)
+
+
+def test_unnumbered_unlisted_headings(tmp_path):
+    src = md2mdhtml(
+        '## Preface {#sec-pre .unnumbered}\n\n## Body {#sec-body}\n\n'
+        '::: {.output .unlisted .unnumbered}\n### Sub {#sec-sub}\n:::\n\nSee [@sec-pre] and [@sec-body].\n')
+    out = tmp_path/'headings.docx'
+    doc = convert(src, out, number_headings='decimal')
+    root = xmlpart(out)
+    assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="Heading1" and w:pPr/w:numPr/w:numId/@w:val="0"]//w:t/text()', namespaces=NS) == ['Preface']
+    assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="Heading1" and not(w:pPr/w:numPr)]//w:t/text()', namespaces=NS) == ['Body']
+    assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="BodyText" and .//w:bookmarkStart/@w:name="sec_sub"]//w:r[w:rPr/w:b]/w:t/text()', namespaces=NS) == ['Sub']
+    assert {r'REF sec_pre \h', r'REF sec_body \w \h'} <= set(fields(doc))
