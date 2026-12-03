@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.8
+
+### New Features
+
+- Support .unnumbered and .unlisted headings ([#23](https://github.com/AnswerDotAI/mdhtml2docx/pull/23)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.7
 
 ### New Features
