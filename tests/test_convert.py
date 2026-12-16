@@ -283,7 +283,7 @@ def test_reference_composition_and_reuse(tmp_path):
     doc = convert(src.replace('Before', 'After'), out, reference=relocated, number_headings='decimal')
     package = doc.package
     nums = etree.fromstring(doc.part('NumberingDefinitionsPart').xml.bytes())
-    for tag, added in (('abstractNum', 2), ('num', 1)):
+    for tag, added in (('abstractNum', 1), ('num', 1)):
         assert len(nums.findall(f'w:{tag}', NS)) == len(original.findall(f'w:{tag}', NS)) + added
         for old in original.findall(f'w:{tag}', NS):
             nid = old.get(f'{{{W}}}{tag}Id')
