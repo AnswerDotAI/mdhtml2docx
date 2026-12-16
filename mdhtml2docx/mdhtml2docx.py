@@ -71,7 +71,7 @@ class Converter:
         self._numid = max(used, default=0)
         for ref in reference[1:]: self._merge_styles(ref)
         self._absbase = self._numid + 1
-        self._numid += 3     # reserve bullet, ordered-list, and heading abstract IDs after all contributors
+        self._numid += 5     # reserve bullet, ordered-list, checked, unchecked, and heading abstract IDs after all contributors
         self.refstyles = {s.child(w.StyleName).val.lower(): s.style_id for s in self.styles.elements(w.Style)}
         if missing := [n for n in STYLE_MAP.values() if n.lower() not in self.refstyles]:
             raise ValueError(f'reference doc lacks dialect styles (map/template drift?): {missing}')
@@ -306,19 +306,24 @@ class Converter:
     # ---- lists --------------------------------------------------------------
     def list_el(self, node, ilvl=0):
         "Allocate a live Word list instance; ordered lists retain their start."
-        self._numid += 1
-        nid = self._numid
-        self.nums.append((nid, 1 if node['ordered'] else 0, node['start']))
-        return [block for item in node['items'] for block in self.li(item, nid, min(ilvl, 8))]
+        nids = {}
+        def _nid(item):
+            aid = 1 if node['ordered'] else 0 if item['checked'] is None else 2 if item['checked'] else 3
+            if aid not in nids:
+                self._numid += 1
+                nids[aid] = self._numid
+                self.nums.append((self._numid, aid, node['start'] if node['ordered'] else 1))
+            return nids[aid]
+        return [block for item in node['items'] for block in self.li(item, _nid(item), min(ilvl, 8), node['ordered'])]
 
-    def li(self, item, nid, ilvl):
+    def li(self, item, nid, ilvl, ordered=False):
         numpr, cont = [e.numPr(e.ilvl(val=ilvl), e.numId(val=nid))], [e.ind(left=720 * (ilvl + 1))]
         out = []
         for node in item['blocks']:
             if node['type'] == 'list': out += self.list_el(node, ilvl + 1)
             elif node['type'] == 'paragraph':
                 runs = self.runs(node['children'], {})
-                if not out and item['checked'] is not None: runs = self.text_runs('☒ ' if item['checked'] else '☐ ', {}) + runs
+                if ordered and not out and item['checked'] is not None: runs = self.text_runs('☒ ' if item['checked'] else '☐ ', {}) + runs
                 out.append(self.para(runs, 'list', numpr if not out else cont))
             else: out += self.block(node, 'list')
         return out or [self.para([], 'list', numpr)]
@@ -363,7 +368,7 @@ class Converter:
         "Render cell blocks; Word requires a final paragraph."
         content = cell['content']
         if len(content) == 1 and content[0]['type'] == 'paragraph' and not content[0]['attrs']:
-            jc = [e.jc(val=cell['align'])] if cell['align'] in ('center', 'right') else None
+            jc = [e.jc(val=cell['align'] if cell['align'] in ('center', 'right') else 'left')]
             return [self.para(self.runs(content[0]['children'], {'b': True} if header else {}), 'compact', jc)]
         blocks = self.block_nodes(content)
         if not blocks or blocks[-1].qname != (W, 'p'): blocks.append(Tree(e.p().bytes()).root)
@@ -525,25 +530,24 @@ class Converter:
     def _update_numbering(self):
         "Add list definitions and the heading scheme to the live numbering part, in schema order."
         root, abstracts, nums = self._part('numbering').xml.root, [], []
-        if self.nums:
-            for aid in (0, 1):
-                levels = []
-                for i in range(9):
-                    fmt, txt = ('bullet', self.BULLETS[i % 3]) if aid == 0 else (self.NUMFMTS[i % 3], f'%{i+1}.')
-                    levels.append(e.lvl(  # chkstyle: ignore-node
-                        e.start(val=1), e.numFmt(val=fmt), e.lvlText(val=txt), e.lvlJc(val='left'),
-                        e.pPr(e.ind(left=720 * (i + 1), hanging=360)), ilvl=i))
-                abstracts.append(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels, abstractNumId=self._absbase + aid))
+        for aid in sorted({a for _, a, _ in self.nums}):
+            levels = []
+            for i in range(9):
+                fmt, txt = (self.NUMFMTS[i % 3], f'%{i+1}.') if aid == 1 else ('bullet', (self.BULLETS[i % 3], '', '☒', '☐')[aid])
+                levels.append(e.lvl(  # chkstyle: ignore-node
+                    e.start(val=1), e.numFmt(val=fmt), e.lvlText(val=txt), e.lvlJc(val='left'),
+                    e.pPr(e.ind(left=720 * (i + 1), hanging=360)), ilvl=i))
+            abstracts.append(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels, abstractNumId=self._absbase + aid))
         if self.headnum:
             levels = []
             for i in range(9):
                 txt, fmt = self.scheme[i] if i < len(self.scheme) else (f'%{i+1}.', 'decimal')
                 levels.append(e.lvl(  # chkstyle: ignore-node
                     e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=HEADING_STYLE_IDS[i]) if i < 6 else None,
-                    e.suff(val='nothing') if not txt else None,   # an empty number (the title's) takes no tab either
+                    e.suff(val='space' if txt else 'nothing'),
                     e.lvlText(val=txt), e.lvlJc(val='left'), ilvl=i))
-            abstracts.append(e.abstractNum(e.multiLevelType(val='multilevel'), levels, abstractNumId=self._absbase + 2))
-            nums.append(e.num(e.abstractNumId(val=self._absbase + 2), numId=self.headnum))
+            abstracts.append(e.abstractNum(e.multiLevelType(val='multilevel'), levels, abstractNumId=self._absbase + 4))
+            nums.append(e.num(e.abstractNumId(val=self._absbase + 4), numId=self.headnum))
         for nid, aid, start in self.nums:
             nums.append(e.num(e.abstractNumId(val=self._absbase + aid),  # chkstyle: ignore-node
                 (e.lvlOverride(e.startOverride(val=start if i == 0 else 1), ilvl=i) for i in range(9)), numId=nid))
