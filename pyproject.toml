@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mdhtml2docx"
-dynamic = ["version"]
 description = "Convert MDHTML to Word docx files"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +15,7 @@ classifiers = [
 ]
 
 dependencies = ["mdhtml>=0.1.59", "oxml>=0.1.4"]
+version = "0.1.9"
 
 [project.optional-dependencies]
 dev = [
@@ -32,9 +32,6 @@ Documentation = "https://AnswerDotAI.github.io/mdhtml2docx/"
 
 [project.entry-points.fastship]
 mdhtml2docx = "mdhtml2docx._modidx:d"
-[tool.setuptools.dynamic]
-version = { attr = "mdhtml2docx.__version__" }
-
 [tool.setuptools]
 include-package-data = false
 
