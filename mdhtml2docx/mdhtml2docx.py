@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from mdhtml.export import HeadingNums, import_mdhtml
 from oxml import Document, Tree, bookmark_name, emu, field, w
-from .styles import STYLE_MAP, style_id, theme_styles
+from .styles import STYLE_MAP, theme_styles
 from .styles import ref_path as _refpath
 from .wml import *
 from .hilite import segments, tokenize
@@ -26,38 +26,32 @@ m = E('m', attr_ns='m')
 # Pandoc reads drawing prefixes from part roots, not just their local XML scope.
 _partxml = E('w', attr_ns='w', ns=NS)
 
-def _sid(key): return style_id(STYLE_MAP[key])
-
-PARTS = dict(styles='StyleDefinitionsPart', numbering='NumberingDefinitionsPart')
-
-HEADING_STYLE_IDS = ['Title'] + [f'Heading{i}' for i in range(1, 6)]   # h1-h6, one per numbering level: the Title carries level 0
-
 def _classes(node): return node['attrs'].get('class', '').split()
 
 
 class Converter:
-    def __init__(self, reference=None, base=None, reftypes=None, number_headings=None, tmpl=None):
+    def __init__(self, reference, base, tmpl):
         self.tmpl = tmpl
-        if reference is None: reference = [_refpath()] + (['github_light'] if tokenize else [])
-        elif not isinstance(reference, (list, tuple)): reference = [reference]
+        if reference is None: reference = [_refpath(), 'github_light'] if tokenize else [_refpath()]
+        elif isinstance(reference, str) and tokenize:
+            from fastpylight import themes
+            if reference in themes(): reference = [_refpath(), reference]
+        if not isinstance(reference, (list, tuple)): reference = [reference]
         self.doc = Document.open(reference[0] or _refpath())
-        self.package = self.doc.package
-        self._source_uri = self.package.main_part
+        self._source = self.doc.main
         self.base = Path(base or '.')
         self.warnings = []
         self.bq = 0          # blockquote nesting depth
         self.unnumbered = self.unlisted = False
         self._bkid = 0       # bookmark id counter
-        self.nums = []       # (numId, abstractNumId, start) per list instance
-        self.fndefs = {}     # footnote label -> semantic blocks
-        self.fnids = {}      # endnote id -> Footnote
+        self.nums = []
+        self.fnids = {}      # footnote label -> Footnote
         self.stubs = {}      # undefined custom-style name -> (kind, styleId)
         self.first = True    # next body paragraph is a 'First Paragraph' (doc start; reset after FIRST_AFTER blocks)
         self._bknames = {}   # (target id, part) -> Word-legal bookmark name
         self.has_fields = False
         self.has_controls = False
         self.bound = []      # distinct bound-control names, in first-appearance order
-        self.reftypes, self.number_headings = reftypes, number_headings
         self.figure_alt = None
         self.sectpr = self.doc.main.xml.root.child(w.Body).child(w.SectionProperties)
         pg, mar = self.sectpr.child(w.PageSize), self.sectpr.child(w.PageMargin)
@@ -75,8 +69,10 @@ class Converter:
         self.refstyles = {s.child(w.StyleName).val.lower(): s.style_id for s in self.styles.elements(w.Style)}
         if missing := [n for n in STYLE_MAP.values() if n.lower() not in self.refstyles]:
             raise ValueError(f'reference doc lacks dialect styles (map/template drift?): {missing}')
+        self.style_ids = {key:self.refstyles[name.lower()] for key,name in STYLE_MAP.items()}
+        self.heading_ids = [self.style_ids[f'h{i}'] for i in range(1, 7)]
         self.hlstyles = {n.removeprefix('hl ').replace(' ', '.'): sid for n, sid in self.refstyles.items() if n.startswith('hl ')}
-        self.scheme = self.headnum = None
+        self.headnum = None
 
     def _merge_styles(self, ref):
         "Merge a contributor's w:style elements, later-wins on style id or name"
@@ -113,17 +109,17 @@ class Converter:
                 if e.qname == (W, attr) and (val := e.attribute(W, 'val')) in mapping: e.set_attribute(W, 'val', mapping[val])
         for e in tree.root.children:
             if e.qname not in ((W, 'abstractNum'), (W, 'num')): continue
-            self._part('numbering').xml.root(e)
+            self.numbering(e)
         return list(tree.elements(w.Style))
 
     def hlsid(self, scope):
         "Hl* style id for a dotted scope: exact, else progressively shorter prefixes (tree-sitter resolution)"
-        parts = (scope or '').split('.')
-        while parts:
-            if sid := self.hlstyles.get('.'.join(parts)): return sid
-            parts.pop()
+        while scope:
+            if sid := self.hlstyles.get(scope): return sid
+            scope = scope.rpartition('.')[0]
 
-    def _part(self, kind): return self.doc.part(PARTS[kind], create=True)
+    @property
+    def numbering(self): return self.doc.part('NumberingDefinitionsPart', create=True).xml.root
 
     def warn(self, msg): self.warnings.append(msg)
 
@@ -153,13 +149,13 @@ class Converter:
         return field(instr, text, self.rpr(fmt))
 
     def link(self, node, fmt):
-        runs = self.runs(node['children'], fmt | {'rstyle': _sid('hyperlink')})
+        runs = self.runs(node['children'], fmt | {'rstyle': self.style_ids['hyperlink']})
         href = node['url']
         if href.startswith('#'): return [e.hyperlink(runs, anchor=self.bkname(href[1:]))]
         return self.external_link(href, runs)
 
 
-    def external_link(self, href, runs): return [self.doc.hyperlinks.link(href, runs, part_uri=self._source_uri)]
+    def external_link(self, href, runs): return [self.doc.hyperlinks.link(href, runs, part_uri=self._source.uri)]
 
     REFSWITCH = dict(full=r'\w', rel=r'\r', leaf=r'\n', text='', page=None)
 
@@ -210,10 +206,10 @@ class Converter:
         return [self.fnids[key].reference()]
 
     def fn_blocks(self, blocks):
-        saved = self._source_uri, self.first
-        self._source_uri = self.doc.part('FootnotesPart', create=True).uri
+        saved = self._source, self.first
+        self._source = self.doc.part('FootnotesPart', create=True)
         try: return self.block_nodes(blocks, 'footnotetext')
-        finally: self._source_uri, self.first = saved
+        finally: self._source, self.first = saved
 
 
     def image(self, el, fmt, alt=None):
@@ -222,14 +218,14 @@ class Converter:
         if alt is None: alt = el['alt'] or self.figure_alt or src
         if re.match(r'[a-z][a-z0-9+.-]*://', src):
             self.warn(f'remote image not embedded: {src}')
-            return self.external_link(src, self.text_runs(alt, fmt | {'rstyle': _sid('hyperlink')}))
+            return self.external_link(src, self.text_runs(alt, fmt | {'rstyle': self.style_ids['hyperlink']}))
         try: data = (self.base/src).read_bytes()
         except OSError:
             self.warn(f'image not found: {src}; alt text emitted')
             return self.text_runs(alt, fmt)
         w_, h_ = el['attrs'].get('width'), el['attrs'].get('height')
         try:
-            drawing = self.package.part(self._source_uri).add_image(data, width=emu(px=float(w_)) if w_ else None,
+            drawing = self._source.add_image(data, width=emu(px=float(w_)) if w_ else None,
                 height=emu(px=float(h_)) if h_ else None, description=alt)
         except ValueError as ex:
             self.warn(f'{src}: {ex}; alt text emitted')
@@ -247,7 +243,7 @@ class Converter:
         if kind == 'reference_field': return self.text_runs(node['prefix'], fmt) + self.ref_fld(node, fmt)
         tag = node.get('tag') if kind == 'element_inline' else kind
         if tag in self.INLINE_FMT: out = self.runs(node['children'], fmt | self.INLINE_FMT[tag])
-        elif kind == 'code': out = self.text_runs(node['text'], fmt | {'rstyle': _sid('codeinline')})
+        elif kind == 'code': out = self.text_runs(node['text'], fmt | {'rstyle': self.style_ids['codeinline']})
         elif kind == 'link': out = self.link(node, fmt)
         elif kind == 'reference': out = self.references(node['items'], fmt)
         elif kind == 'footnote_ref': out = self.fnref(node['label'])
@@ -273,7 +269,7 @@ class Converter:
     # ---- block level --------------------------------------------------------
     def para(self, runs, style='body', extra=None, sid=None):
         "A w:p with `style` (STYLE_MAP key, or `sid` style-id override) and optional extra pPr children (schema order!)"
-        ppr = e.pPr(e.pStyle(val=sid or _sid(style)), extra)
+        ppr = e.pPr(e.pStyle(val=sid or self.style_ids[style]), extra)
         return Tree(e.p(ppr, runs).bytes()).root
 
     def prose(self, runs, style, sid):
@@ -289,27 +285,25 @@ class Converter:
         self._bkid += 1
         return [e.bookmarkStart(id=self._bkid, name=self.bkname(i, part)), *runs, e.bookmarkEnd(id=self._bkid)]
 
-    def codeblock(self, node):
-        "Source Code paragraphs with optional syntax-colored runs."
+    def code_runs(self, node):
+        "Emit code runs and line breaks, preserving whitespace and syntax colors."
         text, lang = node['text'].rstrip('\n'), node['lang']
         segs = (segments(text, lang) if self.hlstyles else None) or [(text, None)]
-        runs = []
         for text, scope in segs:
+            sid = self.hlsid(scope)
             for i, part in enumerate(text.split('\n')):
-                if i: runs.append(e.r(e.br()))
-                if part:
-                    sid = self.hlsid(scope)
-                    runs.append(e.r(e.rPr(e.rStyle(val=sid)) if sid else None, e.t(part, xml__space='preserve')))
-        return [self.para(runs, 'codeblock')]
+                if i: yield e.r(e.br())
+                if part: yield e.r(e.rPr(e.rStyle(val=sid)) if sid else None, e.t(part, xml__space='preserve'))
 
 
     # ---- lists --------------------------------------------------------------
     def list_el(self, node, ilvl=0):
         "Allocate a live Word list instance; ordered lists retain their start."
         self._numid += 1
-        nid = self._numid
-        self.nums.append((nid, 1 if node['ordered'] else 0, node['start']))
-        return [block for item in node['items'] for block in self.li(item, nid, min(ilvl, 8))]
+        nid, level = self._numid, min(ilvl, 8)
+        aid = self._absbase + node['ordered']
+        self.nums.append(e.num(e.abstractNumId(val=aid), e.lvlOverride(e.startOverride(val=node['start']), ilvl=level), numId=nid))
+        return [block for item in node['items'] for block in self.li(item, nid, level)]
 
     def li(self, item, nid, ilvl):
         numpr, cont = [e.numPr(e.ilvl(val=ilvl), e.numId(val=nid))], [e.ind(left=720 * (ilvl + 1))]
@@ -325,25 +319,27 @@ class Converter:
 
 
     # ---- tables -------------------------------------------------------------
-    def table_grid(self, rows):
-        "Resolve row/colspans into per-row cell placements: ('cell', ci, el, cs, rs) / ('cont', ci, width)"
-        spans, placed = {}, []
-        for ri, tr in enumerate(rows):
-            ci, rowcells = 0, []
-            def _skip(ci):
-                while (ri, ci) in spans:
-                    wd = spans.pop((ri, ci))
-                    rowcells.append(('cont', ci, wd))
-                    ci += wd
-                return ci
-            ci = _skip(ci)
-            for cell in tr['cells']:
-                cs, rs = int(cell['attrs'].get('colspan', 1)), int(cell['attrs'].get('rowspan', 1))
-                rowcells.append(('cell', ci, cell, cs, rs))
-                for k in range(1, rs): spans[(ri + k, ci)] = cs
-                ci = _skip(ci + cs)
-            placed.append(rowcells)
-        return placed
+    def _table_entries(self, node):
+        blocks = (b for row in node['head'] for c in row.get('cells', ()) for b in c['content'])
+        empty = all(b['type'] == 'paragraph' and not b['children'] for b in blocks)
+        for row in node['head']:
+            if row['type'] == 'operation': yield False, row
+            elif not empty: yield True, row
+        for row in node['rows'] + node['foot']: yield False, row
+
+    def _table_cells(self, row, header, spans, tc):
+        col, cells = 0, iter(row['cells'])
+        while True:
+            if col in spans:
+                width, height = spans.pop(col)
+                yield tc(col, width, e.p(), e.vMerge())
+            elif cell := next(cells, None):
+                attrs = cell['attrs']
+                width, height = max(1, int(attrs.get('colspan', 1))), int(attrs.get('rowspan', 1))
+                yield tc(col, width, self.cell_blocks(cell, header), e.vMerge(val='restart') if height > 1 else None)
+            else: return
+            if height > 1: spans[col] = width, height - 1
+            col += width
 
     def col_widths(self, el, ncols):
         "colwidths tracks -> (dxa list, all_fr?) or (None, False) when absent"
@@ -370,49 +366,34 @@ class Converter:
         return blocks
 
     def table(self, node):
-        entries = [(section == 'head', entry) for section in ('head', 'rows', 'foot') for entry in node[section]]
-        head = [entry for header, entry in entries if header and entry['type'] == 'row']
-        if head and all(block['type'] == 'paragraph' and not block['children'] for row in head for cell in row['cells'] for block in cell['content']):
-            entries = [(header, entry) for header, entry in entries if not header or entry['type'] == 'operation']
-        rows = [entry for _, entry in entries if entry['type'] == 'row']
-        placed, ncols = self.table_grid(rows), node['columns']
+        ncols = node['columns']
         dxa, all_fr = self.col_widths(node, ncols)
-        def _tcw(ci, cs):
-            if not dxa: return None
-            width = sum(dxa[ci:ci + cs])
-            return e.tcW(type='pct', w=round(width / self.content_w * 5000)) if all_fr else e.tcW(type='dxa', w=width)
+        def tc(col, span, blocks, merge=None):
+            size = None
+            if dxa:
+                width = sum(dxa[col:col + span])
+                size = e.tcW(type='pct', w=round(width / self.content_w * 5000)) if all_fr else e.tcW(type='dxa', w=width)
+            return e.tc(e.tcPr(size, e.gridSpan(val=span) if span > 1 else None, merge), blocks)
         tblw = e.tblW(type='auto', w=0) if not dxa else e.tblW(type='pct' if all_fr else 'dxa', w=5000 if all_fr else sum(dxa))
-        tblpr = e.tblPr(e.tblStyle(val=self.custom_style(node, 'table') or _sid('table')), tblw,
+        tblpr = e.tblPr(e.tblStyle(val=self.custom_style(node, 'table') or self.style_ids['table']), tblw,
             e.tblLayout(type='fixed') if dxa and not all_fr else None,
             e.tblLook(val='04A0', firstRow=1, lastRow=0, firstColumn=0, lastColumn=0, noHBand=0, noVBand=1))
         widths = dxa or [self.content_w // ncols] * ncols
         grid = e.tblGrid(e.gridCol(w=width) for width in widths)
-        def _trpr(header=False):
-            return e.trPr(e.cantSplit(val='off' if node['attrs'].get('keep-rows') == 'false' else 'on'), e.tblHeader() if header else None)
-        trs, ri = [], 0
-        for header, entry in entries:
-            if entry['type'] == 'operation':
-                tcpr = e.tcPr(_tcw(0, ncols), e.gridSpan(val=ncols) if ncols > 1 else None)
-                trs.append(e.tr(_trpr(), e.tc(tcpr, self.para(self.tmpl_runs(entry, {})))))
-                continue
-            cells = []
-            for item in placed[ri]:
-                if item[0] == 'cont':
-                    _, ci, width = item
-                    cells.append(e.tc(e.tcPr(_tcw(ci, width), e.gridSpan(val=width) if width > 1 else None, e.vMerge()), e.p()))
-                else:
-                    _, ci, cell, cs, rs = item
-                    tcpr = e.tcPr(_tcw(ci, cs), e.gridSpan(val=cs) if cs > 1 else None, e.vMerge(val='restart') if rs > 1 else None)
-                    cells.append(e.tc(tcpr, self.cell_blocks(cell, header)))
-            trs.append(e.tr(_trpr(header), cells))
-            ri += 1
+        spans, trs = {}, []
+        keep = 'off' if node['attrs'].get('keep-rows') == 'false' else 'on'
+        for header, row in self._table_entries(node):
+            trpr = e.trPr(e.cantSplit(val=keep), e.tblHeader() if header else None)
+            if row['type'] == 'operation': cells = [tc(0, ncols, self.para(self.tmpl_runs(row, {})))]
+            else: cells = self._table_cells(row, header, spans, tc)
+            trs.append(e.tr(trpr, cells))
         return self.caption_para(node, 'tbl', node['caption']) + [Tree(e.tbl(tblpr, grid, trs).bytes()).root, Tree(e.p().bytes()).root]
 
 
     def caption_para(self, node, typ, caption, fmt={}):
         "A live SEQ caption with label and number-only bookmarks."
         if not caption and not node['attrs'].get('id'): return []
-        label = self.reftypes[typ][0]
+        label = self.index.reftypes[typ][0]
         sequence = dict(fig='Figure', tbl='Table', eq='Equation')[typ]
         seq = self.bookmark(node, [self.field(rf'SEQ {sequence} \* ARABIC', '#', fmt)], 'number')
         runs = self.bookmark(node, self.text_runs(label + ' ', fmt) + seq)
@@ -454,7 +435,7 @@ class Converter:
             self.bq += 1
             try: return self.block_nodes(node['children'], 'blockquote')
             finally: self.bq -= 1
-        if kind == 'code_block': return self.codeblock(node)
+        if kind == 'code_block': return [self.para(self.code_runs(node), 'codeblock')]
         if kind == 'list': return self.list_el(node)
         if kind == 'table': return self.table(node)
         if kind == 'thematic_break': return [Tree(e.p(e.pPr(e.pBdr(e.bottom(val='single', sz=6, space=1, color='auto')))).bytes()).root]
@@ -468,7 +449,7 @@ class Converter:
             return ([self.para(runs, style)] if runs else []) + self.block_nodes(node['body'], style, sid)
         if kind == 'math_block':
             zone = Tree(e.p(m.oMathPara(self.omath(node['tex']))).bytes()).root
-            return [zone] + (self.caption_para(node, 'eq', []) if node['attrs'].get('id') else [])
+            return [zone] + self.caption_para(node, 'eq', [])
         if kind in ('div', 'element'): return self.block_nodes(node['children'], style, self.custom_style(node, 'paragraph') or sid)
         return []
 
@@ -522,33 +503,27 @@ class Converter:
     BULLETS = ['•', '◦', '▪']
     NUMFMTS = ['decimal', 'lowerLetter', 'lowerRoman']
 
+    def _list_level(self, i, ordered):
+        fmt, txt = (self.NUMFMTS[i % 3], f'%{i+1}.') if ordered else ('bullet', self.BULLETS[i % 3])
+        return e.lvl(e.start(val=1), e.numFmt(val=fmt), e.lvlText(val=txt), e.lvlJc(val='left'),
+            e.pPr(e.ind(left=720 * (i + 1), hanging=360)), ilvl=i)
+
+    def _heading_level(self, i):
+        txt, fmt = self.scheme[i] if i < len(self.scheme) else (f'%{i+1}.', 'decimal')
+        return e.lvl(e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=self.heading_ids[i]) if i < len(self.heading_ids) else None,
+            e.suff(val='nothing') if not txt else None, e.lvlText(val=txt), e.lvlJc(val='left'), ilvl=i)
+
     def _update_numbering(self):
-        "Add list definitions and the heading scheme to the live numbering part, in schema order."
-        root, abstracts, nums = self._part('numbering').xml.root, [], []
+        root = self.numbering
         if self.nums:
-            for aid in (0, 1):
-                levels = []
-                for i in range(9):
-                    fmt, txt = ('bullet', self.BULLETS[i % 3]) if aid == 0 else (self.NUMFMTS[i % 3], f'%{i+1}.')
-                    levels.append(e.lvl(  # chkstyle: ignore-node
-                        e.start(val=1), e.numFmt(val=fmt), e.lvlText(val=txt), e.lvlJc(val='left'),
-                        e.pPr(e.ind(left=720 * (i + 1), hanging=360)), ilvl=i))
-                abstracts.append(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels, abstractNumId=self._absbase + aid))
+            for ordered in (False, True):
+                levels = (self._list_level(i, ordered) for i in range(9))
+                root(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels, abstractNumId=self._absbase + ordered))
         if self.headnum:
-            levels = []
-            for i in range(9):
-                txt, fmt = self.scheme[i] if i < len(self.scheme) else (f'%{i+1}.', 'decimal')
-                levels.append(e.lvl(  # chkstyle: ignore-node
-                    e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=HEADING_STYLE_IDS[i]) if i < 6 else None,
-                    e.suff(val='nothing') if not txt else None,   # an empty number (the title's) takes no tab either
-                    e.lvlText(val=txt), e.lvlJc(val='left'), ilvl=i))
-            abstracts.append(e.abstractNum(e.multiLevelType(val='multilevel'), levels, abstractNumId=self._absbase + 2))
-            nums.append(e.num(e.abstractNumId(val=self._absbase + 2), numId=self.headnum))
-        for nid, aid, start in self.nums:
-            nums.append(e.num(e.abstractNumId(val=self._absbase + aid),  # chkstyle: ignore-node
-                (e.lvlOverride(e.startOverride(val=start if i == 0 else 1), ilvl=i) for i in range(9)), numId=nid))
-        for node in abstracts: root(node)
-        for node in nums: root(node)
+            aid = self._absbase + 2
+            root(e.abstractNum(e.multiLevelType(val='multilevel'), (self._heading_level(i) for i in range(9)), abstractNumId=aid))
+            root(e.num(e.abstractNumId(val=aid), numId=self.headnum))
+        for num in self.nums: root(num)
 
     def bind_item_xml(self):
         "One empty element per bound variable; every same-name control is a live view of it"
@@ -557,11 +532,8 @@ class Converter:
 
     def _number_heading_styles(self):
         "Patch w:numPr into the Title and Heading1-5 styles, binding them to the generated heading numbering; the Title's level 0 is what restarts the count at every h1"
-        for i, sid in enumerate(HEADING_STYLE_IDS):
-            st = next((s for s in self.styles.elements(w.Style) if s.attribute(W, 'styleId') == sid), None)
-            if st is None:
-                if i == 0: self.warn('no Title style in the reference: an h1 will not restart the heading numbering')
-                continue
+        for i, sid in enumerate(self.heading_ids):
+            st = self.doc.styles[sid].element
             ppr = st.child(w.StyleParagraphProperties)
             if ppr is None: ppr = st(e.pPr())
             ppr(e.numPr(e.ilvl(val=i), e.numId(val=self.headnum)))
@@ -572,20 +544,19 @@ class Converter:
         root = self.styles.root
         for name, (kind, sid) in self.stubs.items():
             root(e.style(  # chkstyle: ignore-node
-                e.name(val=name), e.basedOn(val='BodyText' if kind == 'paragraph' else 'DefaultParagraphFont'),
+                e.name(val=name), e.basedOn(val=self.style_ids['body'] if kind == 'paragraph' else 'DefaultParagraphFont'),
                 e.qFormat(), type=kind, customStyle=1, styleId=sid))
         if self.has_controls and 'placeholder text' not in self.refstyles:
             root(e.style(  # chkstyle: ignore-node
                 e.name(val='Placeholder Text'), e.basedOn(val='DefaultParagraphFont'), e.semiHidden(),
                 e.rPr(e.color(val='808080')), type='character', styleId='PlaceholderText'))
 
-    def to_docx(self, source, dest, cite_style=None):
-        document, self.index = import_mdhtml(source).prepare(reftypes=self.reftypes, number_headings=self.number_headings, cite_style=cite_style)
-        self.reftypes = self.index.reftypes
-        option = self.index.number_headings
+    def to_docx(self, document, index, dest):
+        self.index = index
+        option = index.number_headings
         self.scheme = HeadingNums(option).scheme if option else None
         if self.scheme:
-            heading = next(s for s in self.styles.elements(w.Style) if s.attribute(W, 'styleId') == 'Heading1')
+            heading = self.doc.styles[self.heading_ids[1]].element
             if next(heading.elements(w.NumberingProperties), None) is None:
                 self._numid += 1
                 self.headnum = self._numid
@@ -593,7 +564,7 @@ class Converter:
         self.fndefs = document.footnotes
         for note in list(self.doc.footnotes): note.delete()
         blocks = self.block_nodes(document.blocks)
-        self.package.replace_part(self.package.main_part, _partxml.document(e.body(blocks, self.sectpr)).bytes())
+        self.doc.main.replace(_partxml.document(e.body(blocks, self.sectpr)).bytes())
         if self.nums or self.headnum: self._update_numbering()
         if self.bound: self.doc.set_custom_xml(self.BIND_ID, self.bind_item_xml(), schema_uri=self.BIND_NS)
         self._update_styles()
@@ -613,7 +584,8 @@ def mdhtml2docx(
     cite_style: str | None = None, # Citation style (`None` inherits document metadata)
 ) -> list[str]:             # Conversion warning strings
     "Write a semantic MDHTML document as a styled `.docx` file with live Word fields and return conversion warnings."
-    return Converter(reference, base, reftypes, number_headings, tmpl).to_docx(mdhtml, dest, cite_style)
+    document, index = import_mdhtml(mdhtml).prepare(reftypes=reftypes, number_headings=number_headings, cite_style=cite_style)
+    return Converter(reference, base, tmpl).to_docx(document, index, dest)
 
 
 def mustache_fields(
