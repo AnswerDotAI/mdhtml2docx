@@ -77,7 +77,7 @@ def test_rich_publication(tmp_path):
         '<blockquote><p>Quoted line.</p><blockquote>Deeper.</blockquote></blockquote>'
         '<pre><code class="language-python">def f(x):\n    return "café 東京"\n</code></pre><pre><code>plain code</code></pre>'
         '<ul><li>one</li><li>two<ul><li>deep</li></ul></li></ul>'
-        '<ol><li>first</li><li>second</li></ol><ol start="5"><li>fifth</li></ol>'
+        '<ol><li>first</li><li>second</li></ol><ol start="5"><li>fifth<ol start="7"><li>nested</li></ol></li></ol>'
         '<ul class="task-list"><li><input type="checkbox" checked> done</li><li><input type="checkbox"> todo</li></ul>'
         '<table colwidths="10em 2fr 1fr"><thead><tr><th>Feature</th><th>Status</th><th>Notes</th></tr></thead>'
         '<tbody><tr><td>Tables</td><td>ready</td><td>ok</td></tr></tbody></table>'
@@ -117,10 +117,10 @@ def test_rich_publication(tmp_path):
     used = {s.val for s in tree.elements(w.RunStyle)}
     assert any(s.startswith('HlKeyword') for s in used) and any(s.startswith('HlString') for s in used)
     # Pandoc merges adjacent lists; their actual numbering instances must still restart independently.
-    first, second, fifth = [n.val for n in list(tree.elements(w.NumberingId))[3:6]]
+    first, second, fifth, nested = [n.val for n in list(tree.elements(w.NumberingId))[3:7]]
     assert first == second and first != fifth
-    for nid, start in ((first, 1), (fifth, 5)):
-        level, = (l for l in doc.numbering[nid].element.elements(w.LevelOverride) if l.level_index == 0)
+    for nid, ilvl, start in ((first, 0, 1), (fifth, 0, 5), (nested, 1, 7)):
+        level, = (l for l in doc.numbering[nid].element.elements(w.LevelOverride) if l.level_index == ilvl)
         assert next(level.elements(w.StartOverrideNumberingValue)).val == start
     lines = [' '.join(line.split()) for line in text.splitlines()]
     assert all(s in lines for s in ('- one', '- deep', '1. first', '2. second', '- [x] done', '- [ ] todo'))
@@ -204,13 +204,10 @@ def test_numbered_agreement_and_caption_references(tmp_path, scheme, level2):
     assert xmlpart(out).xpath('//w:bookmarkStart[@w:name="fig_plot_t"]/following-sibling::w:r[1]/w:t/text()', namespaces=NS) == ['A plot']
     assert next(doc.main.xml.elements(namespaces['wp'].DocProperties)).description == 'A plot'
     assert doc.part('DocumentSettingsPart').xml.count(w.UpdateFieldsOnOpen) == 1
-    nids = []
-    for level, sid in enumerate(('Title', 'Heading1', 'Heading2')):
-        style = doc.styles[sid].element
-        assert next(style.elements(w.NumberingLevelReference)).val == level
-        nids.append(next(style.elements(w.NumberingId)).val)
-    assert len(set(nids)) == 1
-    definition = doc.numbering[nids[0]].definition
+    styles = [doc.styles[sid].element for sid in ('Title', 'Heading1', 'Heading2')]
+    assert [next(s.elements(w.NumberingLevelReference)).val for s in styles] == [0, 1, 2]
+    nid, = {next(s.elements(w.NumberingId)).val for s in styles}
+    definition = doc.numbering[nid].definition
     assert [v.val for v in definition.elements(w.LevelText)][:3] == ['', '%2.', level2]
     assert next(next(definition.elements(w.Level)).elements(w.LevelSuffix)).val == 'nothing'
     text = pandoc(out)
@@ -236,6 +233,8 @@ def test_reference_composition_and_reuse(tmp_path):
     assert doc.part('FooterPart') is not None and doc.main.xml.count(w.FooterReference) == 1
     assert next(doc.styles['Quote'].element.elements(w.Indentation)).left == '720'
     for name in ('HeaderPart', 'FooterPart'): assert next(doc.part(name).xml.elements(w.BiDiVisual)).val == 'off'
+    doc.styles['Heading1'].element.set_attribute(W, 'styleId', 'ChapterTitle')
+    doc.save(built)
     refs = []
     for i, (name, fmt) in enumerate((('Fancy', 'upperRoman'), ('Other', 'lowerLetter'), ('Fancy', 'lowerRoman'))):
         path = tmp_path/f'extra{i}.xml'
@@ -302,8 +301,9 @@ def test_reference_composition_and_reuse(tmp_path):
             assert targets[next(part.xml.elements(w.Hyperlink)).id] == 'https://example.org/'
             target = package.relationship_part(part.uri, next(part.xml.elements(namespaces['a'].Blip)).embed).lstrip('/')
             assert target not in zi.namelist() and zo.read(target) == IMAGE.read_bytes()
-    plain = convert('<pre><code class="language-python">def f(x):\n    return x\n</code></pre>', out, reference=ref_path())
-    assert not any(s.val.startswith('Hl') for s in plain.main.xml.elements(w.RunStyle))
+    for ref, highlighted in ((ref_path(), False), ('dracula', True)):
+        example = convert('<pre><code class="language-python">def f(x):\n    return x\n</code></pre>', out, reference=ref)
+        assert any(s.val.startswith('Hl') for s in example.main.xml.elements(w.RunStyle)) == highlighted
 
 
 def test_template_lifecycle(tmp_path):
