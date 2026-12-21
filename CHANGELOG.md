@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.9
+
+### Bug Fixes
+
+- Preserve nested numbering and reference styles ([#25](https://github.com/AnswerDotAI/mdhtml2docx/pull/25)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.8
 
 ### New Features
