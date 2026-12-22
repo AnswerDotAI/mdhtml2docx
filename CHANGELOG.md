@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.10
+
+### Bug Fixes
+
+- Match Word list IDs with leading zeros and resolve image URLs correctly ([#26](https://github.com/AnswerDotAI/mdhtml2docx/pull/26)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.9
 
 ### Bug Fixes
