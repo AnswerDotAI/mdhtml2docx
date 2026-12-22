@@ -168,6 +168,8 @@ def test_html_import_and_raw_recovery(tmp_path):
     assert len(warnings) == 2 and any('malformed docx raw payload' in w for w in warnings) and any('malformed base64' in w for w in warnings)
     assert checked(out).story.text == 'Still here.'
     assert not convert('<template><p>still hidden</p></template>', out).main.xml.count(w.Paragraph)
+    warnings = mdhtml2docx('<p><img src="//cdn.example/plot.png" alt="plot"><img src="data:,abc" alt="inline"></p>', out)
+    assert len(warnings) == 2 and [h.target for h in checked(out).hyperlinks] == ['//cdn.example/plot.png']
 
 
 @pytest.mark.parametrize('scheme,level2', [('legal', '(%3)'), ('decimal', '%2.%3.')])
@@ -240,7 +242,7 @@ def test_reference_composition_and_reuse(tmp_path):
         path = tmp_path/f'extra{i}.xml'
         path.write_text(f'<w:styles xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">'
             f'<w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>'
-            '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+            '<w:num w:numId="01"><w:abstractNumId w:val="00"/></w:num>'
             f'<w:style w:type="paragraph" w:styleId="{name}"><w:name w:val="{name}"/>'
             '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>')
         refs.append(path)
@@ -282,8 +284,8 @@ def test_reference_composition_and_reuse(tmp_path):
     doc = convert(src.replace('Before', 'After'), out, reference=relocated, number_headings='decimal')
     package = doc.package
     nums = etree.fromstring(doc.part('NumberingDefinitionsPart').xml.bytes())
-    for tag, added in (('abstractNum', 2), ('num', 1)):
-        assert len(nums.findall(f'w:{tag}', NS)) == len(original.findall(f'w:{tag}', NS)) + added
+    for tag in ('abstractNum', 'num'):
+        assert len(nums.findall(f'w:{tag}', NS)) == len(original.findall(f'w:{tag}', NS)) + 1
         for old in original.findall(f'w:{tag}', NS):
             nid = old.get(f'{{{W}}}{tag}Id')
             new, = nums.findall(f'w:{tag}[@w:{tag}Id="{nid}"]', NS)

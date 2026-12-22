@@ -13,7 +13,7 @@ warnings = mdhtml2docx(doc, "out.docx")
 # - title: Converting documents
 import re
 from pathlib import Path
-from mdhtml.export import HeadingNums, import_mdhtml
+from mdhtml.export import BlockRenderer, HeadingNums, import_mdhtml, image_source
 from oxml import Document, Tree, bookmark_name, emu, field, w
 from .styles import STYLE_MAP, theme_styles
 from .styles import ref_path as _refpath
@@ -29,7 +29,7 @@ _partxml = E('w', attr_ns='w', ns=NS)
 def _classes(node): return node['attrs'].get('class', '').split()
 
 
-class Converter:
+class Converter(BlockRenderer):
     def __init__(self, reference, base, tmpl):
         self.tmpl = tmpl
         if reference is None: reference = [_refpath(), 'github_light'] if tokenize else [_refpath()]
@@ -42,9 +42,8 @@ class Converter:
         self.base = Path(base or '.')
         self.warnings = []
         self.bq = 0          # blockquote nesting depth
-        self.unnumbered = self.unlisted = False
         self._bkid = 0       # bookmark id counter
-        self.nums = []
+        self.numbering, self.list_defs = self.doc.numbering, {}
         self.fnids = {}      # footnote label -> Footnote
         self.stubs = {}      # undefined custom-style name -> (kind, styleId)
         self.first = True    # next body paragraph is a 'First Paragraph' (doc start; reset after FIRST_AFTER blocks)
@@ -55,17 +54,11 @@ class Converter:
         self.figure_alt = None
         self.sectpr = self.doc.main.xml.root.child(w.Body).child(w.SectionProperties)
         pg, mar = self.sectpr.child(w.PageSize), self.sectpr.child(w.PageMargin)
-        self.content_w = int(pg.attribute(W, 'w')) - int(mar.attribute(W, 'left')) - int(mar.attribute(W, 'right'))
+        self.content_w = int(pg.width) - int(mar.left) - int(mar.right)
         styles = self.doc.part('StyleDefinitionsPart')
         if styles is None: raise ValueError('reference doc lacks a styles relationship')
         self.styles = styles.xml
-        numbering = part.xml if (part := self.doc.part('NumberingDefinitionsPart')) else None
-        used = [int(v) for e in ([] if numbering is None else numbering.root.children)
-            for a in ('numId', 'abstractNumId') if (v := e.attribute(W, a)) is not None]
-        self._numid = max(used, default=0)
         for ref in reference[1:]: self._merge_styles(ref)
-        self._absbase = self._numid + 1
-        self._numid += 3     # reserve bullet, ordered-list, and heading abstract IDs after all contributors
         self.refstyles = {s.child(w.StyleName).val.lower(): s.style_id for s in self.styles.elements(w.Style)}
         if missing := [n for n in STYLE_MAP.values() if n.lower() not in self.refstyles]:
             raise ValueError(f'reference doc lacks dialect styles (map/template drift?): {missing}')
@@ -78,7 +71,7 @@ class Converter:
         "Merge a contributor's w:style elements, later-wins on style id or name"
         def keys(e):
             nm = e.child(w.StyleName)
-            return {(e.attribute(W, 'styleId') or '').lower(), '' if nm is None else nm.attribute(W, 'val').lower()} - {''}
+            return {(e.style_id or '').lower(), '' if nm is None else nm.val.lower()} - {''}
         if str(ref).endswith('.docx'):
             styles = Document.open(ref).part('StyleDefinitionsPart')
             if styles is None: raise ValueError(f'style contributor lacks a styles relationship: {ref}')
@@ -96,20 +89,14 @@ class Converter:
             for key in ks: existing[key] = copied
 
     def _xml_contrib(self, ref):
-        "Remap one XML contributor in its own ID scope, then adopt its numbering and return its styles."
+        "Insert this contributor's definitions first, then remap its list and style references."
         tree = Tree(Path(ref).read_bytes())
+        entries = tree.root.children
         for tag in ('abstractNum', 'num'):
-            attr, mapping = f'{tag}Id', {}
-            for e in tree.root.children:
-                if e.qname != (W, tag): continue
-                self._numid += 1
-                mapping[e.attribute(W, attr)] = str(self._numid)
-                e.set_attribute(W, attr, str(self._numid))
-            for e in tree.elements():
-                if e.qname == (W, attr) and (val := e.attribute(W, 'val')) in mapping: e.set_attribute(W, 'val', mapping[val])
-        for e in tree.root.children:
-            if e.qname not in ((W, 'abstractNum'), (W, 'num')): continue
-            self.numbering(e)
+            attr = f'{tag}Id'
+            mapping = {int(n.attribute(W, attr)): str(self.numbering.insert(n)) for n in entries if n.qname == (W, tag)}
+            for n in tree.elements():
+                if n.qname == (W, attr) and (val := int(n.attribute(W, 'val'))) in mapping: n.set_attribute(W, 'val', mapping[val])
         return list(tree.elements(w.Style))
 
     def hlsid(self, scope):
@@ -117,9 +104,6 @@ class Converter:
         while scope:
             if sid := self.hlstyles.get(scope): return sid
             scope = scope.rpartition('.')[0]
-
-    @property
-    def numbering(self): return self.doc.part('NumberingDefinitionsPart', create=True).xml.root
 
     def warn(self, msg): self.warnings.append(msg)
 
@@ -216,10 +200,14 @@ class Converter:
         "Embed a local image (dimensions sniffed, width/height px attrs override); remote srcs degrade to a link"
         src = el['url']
         if alt is None: alt = el['alt'] or self.figure_alt or src
-        if re.match(r'[a-z][a-z0-9+.-]*://', src):
+        path,link = image_source(src)
+        if link:
             self.warn(f'remote image not embedded: {src}')
-            return self.external_link(src, self.text_runs(alt, fmt | {'rstyle': self.style_ids['hyperlink']}))
-        try: data = (self.base/src).read_bytes()
+            return self.external_link(link, self.text_runs(alt, fmt | {'rstyle': self.style_ids['hyperlink']}))
+        if not path:
+            self.warn('unsupported image URL; alt text emitted')
+            return self.text_runs(alt, fmt)
+        try: data = (self.base/path).read_bytes()
         except OSError:
             self.warn(f'image not found: {src}; alt text emitted')
             return self.text_runs(alt, fmt)
@@ -299,10 +287,12 @@ class Converter:
     # ---- lists --------------------------------------------------------------
     def list_el(self, node, ilvl=0):
         "Allocate a live Word list instance; ordered lists retain their start."
-        self._numid += 1
-        nid, level = self._numid, min(ilvl, 8)
-        aid = self._absbase + node['ordered']
-        self.nums.append(e.num(e.abstractNumId(val=aid), e.lvlOverride(e.startOverride(val=node['start']), ilvl=level), numId=nid))
+        ordered,level = node['ordered'], min(ilvl, 8)
+        if ordered not in self.list_defs:
+            levels = (self._list_level(i, ordered) for i in range(9))
+            self.list_defs[ordered] = self.numbering.insert(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels))
+        override = e.lvlOverride(e.startOverride(val=node['start']), ilvl=level)
+        nid = self.numbering.insert(e.num(e.abstractNumId(val=self.list_defs[ordered]), override))
         return [block for item in node['items'] for block in self.li(item, nid, level)]
 
     def li(self, item, nid, ilvl):
@@ -414,12 +404,7 @@ class Converter:
     FIRST_AFTER = {'heading', 'block_quote', 'code_block', 'list', 'table', 'definition_list', 'thematic_break', 'math_block'}
 
     def block(self, node, style='body', sid=None):
-        cls = _classes(node) if 'attrs' in node else ()
-        prev = (self.unnumbered, self.unlisted)
-        self.unnumbered |= 'unnumbered' in cls
-        self.unlisted |= 'unlisted' in cls
-        try: out = self._block(node, style, sid)
-        finally: self.unnumbered, self.unlisted = prev
+        out = super().block(node, style, sid)
         if node['type'] in self.FIRST_AFTER: self.first = True
         return out
 
@@ -513,18 +498,6 @@ class Converter:
         return e.lvl(e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=self.heading_ids[i]) if i < len(self.heading_ids) else None,
             e.suff(val='nothing') if not txt else None, e.lvlText(val=txt), e.lvlJc(val='left'), ilvl=i)
 
-    def _update_numbering(self):
-        root = self.numbering
-        if self.nums:
-            for ordered in (False, True):
-                levels = (self._list_level(i, ordered) for i in range(9))
-                root(e.abstractNum(e.multiLevelType(val='hybridMultilevel'), levels, abstractNumId=self._absbase + ordered))
-        if self.headnum:
-            aid = self._absbase + 2
-            root(e.abstractNum(e.multiLevelType(val='multilevel'), (self._heading_level(i) for i in range(9)), abstractNumId=aid))
-            root(e.num(e.abstractNumId(val=aid), numId=self.headnum))
-        for num in self.nums: root(num)
-
     def bind_item_xml(self):
         "One empty element per bound variable; every same-name control is a live view of it"
         fields = E('ns0', ns={'ns0': self.BIND_NS})
@@ -558,14 +531,14 @@ class Converter:
         if self.scheme:
             heading = self.doc.styles[self.heading_ids[1]].element
             if next(heading.elements(w.NumberingProperties), None) is None:
-                self._numid += 1
-                self.headnum = self._numid
+                levels = (self._heading_level(i) for i in range(9))
+                aid = self.numbering.insert(e.abstractNum(e.multiLevelType(val='multilevel'), levels))
+                self.headnum = self.numbering.insert(e.num(e.abstractNumId(val=aid)))
         self.warnings.extend(document.warnings)
         self.fndefs = document.footnotes
         for note in list(self.doc.footnotes): note.delete()
         blocks = self.block_nodes(document.blocks)
         self.doc.main.replace(_partxml.document(e.body(blocks, self.sectpr)).bytes())
-        if self.nums or self.headnum: self._update_numbering()
         if self.bound: self.doc.set_custom_xml(self.BIND_ID, self.bind_item_xml(), schema_uri=self.BIND_NS)
         self._update_styles()
         if self.has_fields: self.doc.settings['updateFields'] = True
