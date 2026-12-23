@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.11
+
+### Bug Fixes
+
+- Honor unnumbered and unlisted headings inside Word lists ([#27](https://github.com/AnswerDotAI/mdhtml2docx/pull/27)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.10
 
 ### Bug Fixes
