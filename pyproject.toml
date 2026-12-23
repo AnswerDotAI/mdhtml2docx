@@ -15,7 +15,7 @@ classifiers = [
 ]
 
 dependencies = ["mdhtml>=0.2.0", "oxml>=0.1.9"]
-version = "0.1.11"
+version = "0.1.12"
 
 [project.optional-dependencies]
 dev = [
