@@ -11,6 +11,7 @@ theme_ref("dracula", "dracula.docx")
 
 from importlib.resources import files
 from pathlib import Path
+from oxml import Document, e
 
 __all__ = ['STYLE_MAP', 'style_id', 'ref_path', 'theme_styles', 'theme_ref']
 
@@ -47,7 +48,6 @@ def theme_styles(
 ) -> list:      # `w:style` elements (`Source Code` plus one `Hl*` character style per syntax scope)
     "Build `w:style` elements for `fastpylight` `theme`, including `Source Code` and one `Hl*` character style per scope."
     from fastpylight import theme_colors
-    from .wml import e
     tc = theme_colors(theme)
     nrm = tc.pop('normal', {})
     def rpr(st):
@@ -76,10 +76,8 @@ def theme_ref(
     dest: str | Path, # Destination `.docx` path
 ):                    # `dest` path after saving
     "Write a minimal, Word-openable reference `.docx` at `dest` carrying only `theme`'s syntax styles."
-    from oxml import Document
-    from .wml import e
     document = Document.new()
     document.main.replace(e.document(e.body(e.p())).bytes())
-    document.part('StyleDefinitionsPart', create=True).replace(e.styles(*theme_styles(theme)).bytes())
+    document.part('StyleDefinitionsPart', create=True).replace(e.styles(theme_styles(theme)).bytes())
     document.save(dest)
     return dest

@@ -83,11 +83,11 @@ class Converter(BlockRenderer):
         if str(ref).endswith('.docx'):
             styles = Document.open(ref).part('StyleDefinitionsPart')
             if styles is None: raise ValueError(f'style contributor lacks a styles relationship: {ref}')
-            new = list(styles.xml.elements(w.Style))
-        elif str(ref).endswith('.xml'): new = self._xml_contrib(ref)
-        else: new = list(Tree(e.styles(theme_styles(ref)).bytes()).elements(w.Style))
+            tree = styles.xml
+        elif str(ref).endswith('.xml'): tree = self._xml_contrib(ref)
+        else: tree = Tree(e.styles(theme_styles(ref)))
         existing = {key: s for s in self.styles.elements(w.Style) for key in keys(s)}
-        for s in new:
+        for s in tree.elements(w.Style):
             ks = keys(s)
             old_styles = {existing[k].node_id: existing[k] for k in ks if k in existing}
             for old in old_styles.values():
@@ -105,7 +105,7 @@ class Converter(BlockRenderer):
             mapping = {int(n.attribute(W, attr)): str(self.numbering.insert(n)) for n in entries if n.qname == (W, tag)}
             for n in tree.elements():
                 if n.qname == (W, attr) and (val := int(n.attribute(W, 'val'))) in mapping: n.set_attribute(W, 'val', mapping[val])
-        return list(tree.elements(w.Style))
+        return tree
 
     def hlsid(self, scope):
         "Hl* style id for a dotted scope: exact, else progressively shorter prefixes (tree-sitter resolution)"
