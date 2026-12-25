@@ -335,8 +335,8 @@ class Converter(BlockRenderer):
     def _table_cells(self, row, header, spans, tc):
         col, cells = 0, iter(row['cells'])
         while True:
-            if col in spans:
-                width, height = spans.pop(col)
+            if span := spans.pop(col, None):
+                width, height = span
                 yield tc(col, width, e.p(), e.vMerge())
             elif cell := next(cells, None):
                 attrs = cell['attrs']
