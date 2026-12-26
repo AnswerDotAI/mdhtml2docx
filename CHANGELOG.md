@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.12
+
+### Bug Fixes
+
+- Preserve long bookmark targets and reject oversized table grids ([#28](https://github.com/AnswerDotAI/mdhtml2docx/pull/28)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.11
 
 ### Bug Fixes
