@@ -131,6 +131,7 @@ def test_rich_publication(tmp_path):
     assert [s.val for s in tree.elements(w.TableStyle)] == ['TableGrid', 'TableGrid', 'BorderlessTable']
     assert [m.val for m in merged.elements(w.VerticalMerge)] == ['restart', None]
     assert next(merged.elements(w.GridSpan)).val == 2 and len(list(merged.elements(w.GridColumn))) == 3
+    with pytest.raises(ValueError, match='columns'): mdhtml2docx('<table><tr><td colspan="9360">x</td><td>y</td></tr></table>', tmp_path/'wide.docx')
     for tbl, keep in ((table, 'on'), (merged, 'off'), (blank, 'on')):
         assert [flag.val for flag in tbl.elements(w.CantSplit)] == [keep] * len(list(tbl.elements(w.TableRow)))
     signature, = (p for p in tree.elements(w.Paragraph) if 'Signature follows.' in [t.text for t in p.elements(w.Text)])
@@ -178,6 +179,8 @@ def test_numbered_agreement_and_caption_references(tmp_path, scheme, level2):
     out = tmp_path/'agreement.docx'
     src = ('<p><a href="#fig-plot" data-ref="text"></a> and <a href="#tbl-r" data-ref="text"></a>.</p>'
         '<p><span id="fig_plot_t">Neighbor</span></p>'
+        '<p><span id="tbl-east-coast-average-monthly-net-income">East</span></p>'
+        '<table id="tbl-east-coast-average-monthly-net-income-by-year"><caption>Net income</caption><tr><td>2</td></tr></table>'
         '<h1 id="sec-intro">Intro</h1><h2 id="sec-pay">Payment terms</h2><h3>Confidential Information</h3>'
         '<dl><dt id="def-term"><strong>"Term"</strong></dt><dt id="def-ap">Agreement Period</dt><dd>the deal period</dd></dl>'
         '<p>The <span id="def-eff">Effective Date</span> is set.</p>'
