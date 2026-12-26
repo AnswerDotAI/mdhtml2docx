@@ -140,40 +140,39 @@ class Converter(BlockRenderer):
         self.has_fields = True
         return field(instr, text, self.rpr(fmt))
 
-    def link(self, node, fmt):
-        runs = self.runs(node['children'], fmt | {'rstyle': self.style_ids['hyperlink']})
-        href = node['url']
+    def link(self, href, label, fmt):
+        fmt = fmt | {'rstyle': self.style_ids['hyperlink']}
+        runs = self.text_runs(label, fmt) if isinstance(label, str) else self.runs(label, fmt)
         if href.startswith('#'): return [e.hyperlink(runs, anchor=self.bkname(href[1:]))]
-        return self.external_link(href, runs)
+        return [self.doc.hyperlinks.link(href, runs, part_uri=self._source.uri)]
 
-
-    def external_link(self, href, runs): return [self.doc.hyperlinks.link(href, runs, part_uri=self._source.uri)]
-
-    REFSWITCH = dict(full=r'\w', rel=r'\r', leaf=r'\n', text='', page=None)
+    REFSWITCH = dict(full=r'\w', rel=r'\r', leaf=r'\n', text='')
 
     def bkname(self, id, part=''):
         "Reserve a target or generated part name, including before its definition."
         key = id, part
-        if key not in self._bknames:
-            nm = bookmark_name(id) if not part else self.bkname(id) + dict(number='_n', text='_t')[part]
-            while nm in self._bknames.values(): nm += '_'
-            self._bknames[key] = nm
-        return self._bknames[key]
+        if key in self._bknames: return self._bknames[key]
+        stem = self.bkname(id) if part else bookmark_name(id)
+        suffix = {'number':'_n', 'text':'_t', '':''}[part]
+        i = 0
+        while (nm := stem[:40-len(suffix)] + suffix) in self._bknames.values():
+            suffix = f'_{i}' if i else '_'
+            i += 1
+        self._bknames[key] = nm
+        return nm
 
     def ref_fld(self, part, fmt):
         "Map a shared reference plan to a live Word REF or PAGEREF field."
-        target, variant = part['target'], part['variant']
-        name, kind = self.bkname(target), part['kind']
+        target, kind, variant = part['target'], part['kind'], part['variant']
+        if variant == 'page': return [self.field(rf'PAGEREF {self.bkname(target)} \h', '#', fmt)]
         if kind == 'equation' and variant == 'text': raise ValueError('DOCX does not support ref=text to equation source')
-        if variant == 'page': instr, cached = rf'PAGEREF {name} \h', '#'
-        elif variant == 'text' and kind in ('figure', 'table'): instr, cached = rf'REF {self.bkname(target, "text")} \h', part['text']
-        elif kind in ('figure', 'table', 'equation'): instr, cached = rf'REF {self.bkname(target, "number")} \h', '#'
-        elif kind == 'text': instr, cached = rf'REF {name} \h', part['text']
+        if kind in ('figure', 'table', 'equation'):
+            ref = self.bkname(target, 'text' if variant == 'text' else 'number')
         else:
-            switch = self.REFSWITCH[variant]
-            instr = rf'REF {name} {switch} \h' if switch else rf'REF {name} \h'
-            cached = part['text'] if variant == 'text' else '#'
-        return [self.field(instr, cached, fmt)]
+            ref = self.bkname(target)
+            if kind != 'text' and (switch := self.REFSWITCH[variant]): ref += f' {switch}'
+        cached = part['text'] if kind == 'text' or variant == 'text' else '#'
+        return [self.field(rf'REF {ref} \h', cached, fmt)]
 
 
     def custom_style(self, el, kind):
@@ -202,14 +201,14 @@ class Converter(BlockRenderer):
         finally: self._source, self.first = saved
 
 
-    def image(self, el, fmt, alt=None):
+    def image(self, el, fmt):
         "Embed a local image (dimensions sniffed, width/height px attrs override); remote srcs degrade to a link"
         src = el['url']
-        if alt is None: alt = el['alt'] or self.figure_alt or src
+        alt = el['alt'] or self.figure_alt or src
         path,link = image_source(src)
         if link:
             self.warn(f'remote image not embedded: {src}')
-            return self.external_link(link, self.text_runs(alt, fmt | {'rstyle': self.style_ids['hyperlink']}))
+            return self.link(link, alt, fmt)
         if not path:
             self.warn('unsupported image URL; alt text emitted')
             return self.text_runs(alt, fmt)
@@ -237,7 +236,7 @@ class Converter(BlockRenderer):
         tag = node.get('tag', kind)
         if tag in self.INLINE_FMT: out = self.runs(node['children'], fmt | self.INLINE_FMT[tag])
         elif kind == 'code': out = self.text_runs(node['text'], fmt | {'rstyle': self.style_ids['codeinline']})
-        elif kind == 'link': out = self.link(node, fmt)
+        elif kind == 'link': out = self.link(node['url'], node['children'], fmt)
         elif kind == 'reference': out = self.runs(self.index.plan(node['items']), fmt)
         elif kind == 'footnote_ref': out = self.fnref(node['label'])
         elif kind == 'span':
@@ -264,7 +263,7 @@ class Converter(BlockRenderer):
     def para(self, runs, style='body', extra=None, sid=None):
         "A w:p with `style` (STYLE_MAP key, or `sid` style-id override) and optional extra pPr children (schema order!)"
         ppr = e.pPr(e.pStyle(val=sid or self.style_ids[style]), extra)
-        return Tree(e.p(ppr, runs).bytes()).root
+        return e.p(ppr, runs)
 
     def heading(self, node, style):
         "An unlisted heading is a bold paragraph. An unnumbered heading keeps its outline level."
@@ -367,11 +366,12 @@ class Converter(BlockRenderer):
             jc = [e.jc(val=cell['align'])] if cell['align'] in ('center', 'right') else None
             return [self.para(self.runs(content[0]['children'], {'b': True} if header else {}), 'compact', jc)]
         blocks = self.block_nodes(content)
-        if not blocks or blocks[-1].qname != (W, 'p'): blocks.append(Tree(e.p().bytes()).root)
+        if not blocks or blocks[-1].qname != (W, 'p'): blocks.append(e.p())
         return blocks
 
     def table(self, node):
         ncols = node['columns']
+        if ncols > self.content_w: raise ValueError(f'Table has {ncols} columns but only {self.content_w} twips of usable page width')
         dxa, all_fr = self.col_widths(node, ncols)
         def tc(col, span, blocks, merge=None):
             size = None
@@ -392,18 +392,18 @@ class Converter(BlockRenderer):
             if row['type'] == 'operation': cells = [tc(0, ncols, self.para(self.tmpl_runs(row, {})))]
             else: cells = self._table_cells(row, header, spans, tc)
             trs.append(e.tr(trpr, cells))
-        return self.caption_para(node, 'tbl', node['caption']) + [Tree(e.tbl(tblpr, grid, trs).bytes()).root, Tree(e.p().bytes()).root]
+        return self.caption_para(node, 'tbl', node['caption']) + [e.tbl(tblpr, grid, trs), e.p()]
 
 
-    def caption_para(self, node, typ, caption, fmt={}):
+    def caption_para(self, node, typ, caption):
         "A live SEQ caption with label and number-only bookmarks."
         if not caption and not node['attrs'].get('id'): return []
         label = self.index.reftypes[typ][0]
         sequence = dict(fig='Figure', tbl='Table', eq='Equation')[typ]
-        seq = self.bookmark(node, [self.field(rf'SEQ {sequence} \* ARABIC', '#', fmt)], 'number')
-        runs = self.bookmark(node, self.text_runs(label + ' ', fmt) + seq)
-        if caption: runs += self.text_runs(': ', fmt)
-        if typ != 'eq': runs += self.bookmark(node, self.runs(caption, fmt), 'text')
+        seq = self.bookmark(node, [self.field(rf'SEQ {sequence} \* ARABIC', '#', {})], 'number')
+        runs = self.bookmark(node, self.text_runs(label + ' ', {}) + seq)
+        if caption: runs += self.text_runs(': ', {})
+        if typ != 'eq': runs += self.bookmark(node, self.runs(caption, {}), 'text')
         return [self.para(runs, 'caption')]
 
 
@@ -434,7 +434,7 @@ class Converter(BlockRenderer):
         if kind == 'code_block': return [self.para(self.code_runs(node), 'codeblock')]
         if kind == 'list': return self.list_el(node)
         if kind == 'table': return self.table(node)
-        if kind == 'thematic_break': return [Tree(e.p(e.pPr(e.pBdr(e.bottom(val='single', sz=6, space=1, color='auto')))).bytes()).root]
+        if kind == 'thematic_break': return [e.p(e.pPr(e.pBdr(e.bottom(val='single', sz=6, space=1, color='auto'))))]
         if kind == 'definition_list': return self.dl(node)
         if kind == 'raw_block': return self.rawxml(node)
         if kind == 'figure': return self.figure(node)
@@ -443,9 +443,7 @@ class Converter(BlockRenderer):
             title = node['title']
             runs = self._bookmarked_runs(title, b=True) if title else self.text_runs(node['label'], {'b': True})
             return ([self.para(runs, style)] if runs else []) + self.block_nodes(node['body'], style, sid)
-        if kind == 'math_block':
-            zone = Tree(e.p(m.oMathPara(self.omath(node['tex']))).bytes()).root
-            return [zone] + self.caption_para(node, 'eq', [])
+        if kind == 'math_block': return [e.p(m.oMathPara(self.omath(node['tex'])))] + self.caption_para(node, 'eq', [])
         if kind in ('div', 'element'): return self.block_nodes(node['children'], style, self.custom_style(node, 'paragraph') or sid)
         return []
 

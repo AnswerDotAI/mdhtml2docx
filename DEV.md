@@ -4,7 +4,7 @@
 
 `mdhtml2docx` consumes the native mdhtml `Document` API. `import_mdhtml` accepts a document or imports symbolic MDHTML through the shared HTML5 importer. Converter code reads semantic dictionary snapshots from `Document.blocks` and `Document.footnotes`. It performs no HTML grouping, raw-data decoding, target discovery, or reference-token parsing. `ReferenceIndex.plan` supplies validated target kinds, variants, prefixes, and group separators for live Word fields.
 
-Construction functions use `oxml.e` for WordprocessingML and configured `oxml.E` factories for math and custom namespaces. Factories create detached `oxml.XML` expressions backed by fastcore's namespace-aware builder. Completed blocks are live `oxml.Element` objects. Table cells end with paragraphs, and footnote blocks already contain their reference marks. Final document and footnote assembly serializes those blocks without reparsing or repairing whole parts. Parsed raw payloads and reference elements compose into expressions as namespace-preserving snapshots.
+Use `oxml.e` for WordprocessingML and configured `oxml.E` factories for math and custom namespaces. Generated blocks remain detached `oxml.XML` expressions until assembly. Table cells end with paragraphs, and footnote blocks include their reference marks. Parsed raw payloads and reference elements become namespace-preserving snapshots when inserted into expressions.
 
 Reference styles, numbering, and settings stay in the package's cached live trees; `Document.save()` flushes their edits. Only generated parts are replaced with new bytes. `oxml.Document` owns content types, relationships, and atomic saving. Keeping the semantic input and XML output types distinct prevents XML rules from leaking into mdhtml handling.
 
