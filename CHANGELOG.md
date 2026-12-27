@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.14
+
+### New Features
+
+- Consume resolved heading numbering schemes from mdhtml 0.2.5 ([#30](https://github.com/AnswerDotAI/mdhtml2docx/pull/30)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.13
 
 ### Bug Fixes
