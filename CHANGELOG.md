@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.13
+
+### Bug Fixes
+
+- Prevent recursive footnote references from interrupting DOCX export ([#29](https://github.com/AnswerDotAI/mdhtml2docx/pull/29)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.12
 
 ### Bug Fixes
