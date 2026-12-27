@@ -188,10 +188,11 @@ class Converter(BlockRenderer):
     def omath(self, tex): return m.oMath(m.r(m.t(tex, xml__space='preserve')))
 
     def fnref(self, key):
-        if key not in self.fndefs:
-            self.warn(f'footnote reference #{key} has no definition; dropped')
-            return []
-        if key not in self.fnids: self.fnids[key] = self.doc.footnotes.create(self.fn_blocks(self.fndefs[key]))
+        if key not in self.fnids:
+            if (blocks := self.fndefs.pop(key, None)) is None:
+                self.warn(f'footnote reference #{key} has no definition; dropped')
+                return []
+            self.fnids[key] = self.doc.footnotes.create(self.fn_blocks(blocks))
         return [self.fnids[key].reference()]
 
     def fn_blocks(self, blocks):
