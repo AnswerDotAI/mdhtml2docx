@@ -13,7 +13,7 @@ warnings = mdhtml2docx(doc, "out.docx")
 # - title: Converting documents
 import re
 from pathlib import Path
-from mdhtml.export import BlockRenderer, HeadingNums, import_mdhtml, image_source
+from mdhtml.export import BlockRenderer, import_mdhtml, image_source
 from oxml import Document, Tree, bookmark_name, emu, field, w
 from .styles import STYLE_MAP, theme_styles
 from .styles import ref_path as _refpath
@@ -508,10 +508,9 @@ class Converter(BlockRenderer):
         fields = E('ns0', ns={'ns0': self.BIND_NS})
         return fields.fields(fields(name) for name in self.bound).bytes()
 
-    def _number_heading_styles(self, option):
+    def _number_heading_styles(self, scheme):
         "Bind Title and Heading 1–5 to one list. Title's invisible level 0 restarts the count at each h1."
         ids = [self.style_ids[f'h{i}'] for i in range(1, 7)]
-        scheme = HeadingNums(option).scheme
         heading = self.doc.styles[ids[1]].element
         if next(heading.elements(w.NumberingProperties), None) is not None: return
         def level(i):
@@ -542,7 +541,7 @@ class Converter(BlockRenderer):
 
     def to_docx(self, document, index, dest):
         self.index = index
-        if option := index.number_headings: self._number_heading_styles(option)
+        if scheme := index.number_headings: self._number_heading_styles(scheme)
         self.warnings.extend(document.warnings)
         self.fndefs = document.footnotes
         for note in list(self.doc.footnotes): note.delete()
