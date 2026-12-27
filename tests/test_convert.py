@@ -88,10 +88,10 @@ def test_rich_publication(tmp_path):
         '<dl><dt>term</dt><dd>definition here</dd><dd><p>continued definition</p></dd></dl>'
         f'<p><img src="{IMAGE}" alt="tiny pic"></p>'
         '<p>Notes<sup id="fnref-a"><a href="#fn-a" class="footnote-ref">1</a></sup>'
-        '<sup><a href="#fn-b" class="footnote-ref">2</a></sup>.</p>'
+        '<sup><a href="#fn-b" class="footnote-ref">2</a></sup> Again<sup><a href="#fn-a" class="footnote-ref">1</a></sup>.</p>'
         '<section class="footnotes"><ol><li id="fn-a"><table><tr><td><div></div></td>'
         '<td><table><tr><td>nested note</td></tr></table></td></tr></table>'
-        '<p>The note text with a <a href="https://example.org/">link</a>.</p>'
+        '<p>The note text with a <a href="https://example.org/">link</a>.<sup><a href="#fn-a" class="footnote-ref">1</a></sup></p>'
         '<a href="#fnref-a" class="footnote-backref">↩</a></li>'
         '<li id="fn-b"><script type="application/vnd.mdhtml.raw" data-format="docx">'
         '<w:p><w:r><w:t>raw note</w:t></w:r></w:p></script></li></ol></section>'
@@ -101,7 +101,7 @@ def test_rich_publication(tmp_path):
     for state in ('fixed', 'open', 'closed'):
         src += (f'<div data-panel data-callout="warning" data-disclosure="{state}"><header>The <em>label</em></header>'
             'Body text<p>More body</p><h3>Actual heading</h3></div>')
-    doc = convert(src, out)
+    doc = convert(src, out, warnings=['footnote reference #a has no definition; dropped'])
     tree, text = doc.main.xml, pandoc(out)
     for fragment in ('Hello *world* with **bold** and ***both***.', 'café', '# Sub *title*', '[the title](#top)',
         '[fast.ai](https://fast.ai/)', '> Quoted line.', '    def f(x):', 'plain code', 'H~2~O', 'E=mc^2^', '~~gone~~',
