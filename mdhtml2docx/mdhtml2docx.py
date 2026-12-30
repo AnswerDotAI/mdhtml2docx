@@ -28,6 +28,8 @@ _partxml = E('w', attr_ns='w', ns=NS)
 
 def _classes(node): return node['attrs'].get('class', '').split()
 
+_paragraphs = 'paragraph', 'image_block', 'plain'
+
 
 def _reference(reference):
     "Return the base document (`None` for the bundled template) and the style contributors in merge order."
@@ -238,7 +240,7 @@ class Converter(BlockRenderer):
         if tag in self.INLINE_FMT: out = self.runs(node['children'], fmt | self.INLINE_FMT[tag])
         elif kind == 'code': out = self.text_runs(node['text'], fmt | {'rstyle': self.style_ids['codeinline']})
         elif kind == 'link': out = self.link(node['url'], node['children'], fmt)
-        elif kind == 'reference': out = self.runs(self.index.plan(node['items']), fmt)
+        elif kind == 'reference': out = self.runs(self._reference_parts(node), fmt)
         elif kind == 'footnote_ref': out = self.fnref(node['label'])
         elif kind == 'span':
             sid = self.custom_style(node, 'character')
@@ -266,12 +268,15 @@ class Converter(BlockRenderer):
         ppr = e.pPr(e.pStyle(val=sid or self.style_ids[style]), extra)
         return e.p(ppr, runs)
 
+    def _heading_num(self, sid): return next(self.doc.styles[sid].element.elements(w.NumberingProperties), None)
     def heading(self, node, style):
-        "An unlisted heading is a bold paragraph. An unnumbered heading keeps its outline level."
+        "Unlisted headings keep the heading style's numbering on a bold paragraph outside the outline."
         runs = self._bookmarked_runs(node, b=self.unlisted)
-        if self.unlisted: return self.para(runs, style)
-        extra = [e.numPr(e.numId(val=0))] if self.unnumbered else None
-        return self.para(runs, f'h{node["level"]}', extra)
+        key = f'h{node["level"]}'
+        extra = None
+        if self.unnumbered: extra = e.numPr(e.numId(val=0))
+        elif self.unlisted: extra = self._heading_num(self.style_ids[key])
+        return self.para(runs, style if self.unlisted else key, extra)
 
     def prose(self, node, style, sid):
         "Explicit and implicit prose share first-paragraph styling and nested-quote indentation."
@@ -312,61 +317,63 @@ class Converter(BlockRenderer):
 
     def li(self, item, nid, ilvl):
         numpr, cont = [e.numPr(e.ilvl(val=ilvl), e.numId(val=nid))], [e.ind(left=720 * (ilvl + 1))]
-        out = []
-        for node in item['blocks']:
+        blocks, runs = item['blocks'], []
+        if item['checked'] is not None: runs = self.text_runs('☒ ' if item['checked'] else '☐ ', {})
+        if blocks and blocks[0]['type'] in _paragraphs:
+            lead, *blocks = blocks
+            runs += self._bookmarked_runs(lead)
+        out = [self.para(runs, 'list', numpr)]
+        for node in blocks:
             if node['type'] == 'list': out += self.with_classes(node, self.list_el, ilvl + 1)
-            elif node['type'] == 'paragraph':
-                runs = self.runs(node['children'], {})
-                if not out and item['checked'] is not None: runs = self.text_runs('☒ ' if item['checked'] else '☐ ', {}) + runs
-                out.append(self.para(runs, 'list', numpr if not out else cont))
+            elif node['type'] in _paragraphs: out.append(self.para(self._bookmarked_runs(node), 'list', cont))
             else: out += self.block(node, 'list')
-        return out or [self.para([], 'list', numpr)]
+        return out
 
 
     # ---- tables -------------------------------------------------------------
     def _table_entries(self, node):
         blocks = (b for row in node['head'] for c in row.get('cells', ()) for b in c['content'])
-        empty = all(b['type'] == 'paragraph' and not b['children'] for b in blocks)
+        empty = all(b['type'] in _paragraphs and not b['children'] for b in blocks)
         for row in node['head']:
             if row['type'] == 'operation': yield False, row
             elif not empty: yield True, row
         for row in node['rows'] + node['foot']: yield False, row
 
-    def _table_cells(self, row, header, spans, tc):
-        col, cells = 0, iter(row['cells'])
-        while True:
+    def _table_cells(self, row, spans, tc):
+        cells = {cell['column']: cell for cell in row['cells']}
+        end = 0
+        for col in sorted(cells.keys() | spans.keys()):
+            if col > end: yield tc(end, col-end, e.p())
             if span := spans.pop(col, None):
-                width, height = span
+                width,height = span
                 yield tc(col, width, e.p(), e.vMerge())
-            elif cell := next(cells, None):
-                attrs = cell['attrs']
-                width, height = max(1, int(attrs.get('colspan', 1))), int(attrs.get('rowspan', 1))
-                yield tc(col, width, self.cell_blocks(cell, header), e.vMerge(val='restart') if height > 1 else None)
-            else: return
-            if height > 1: spans[col] = width, height - 1
-            col += width
+            else:
+                cell = cells[col]
+                width,height = cell['colspan'],cell['rowspan']
+                yield tc(col, width, self.cell_blocks(cell), e.vMerge(val='restart') if height > 1 else None)
+            if height > 1: spans[col] = width, height-1
+            end = col+width
 
     def col_widths(self, el, ncols):
         "colwidths tracks -> (dxa list, all_fr?) or (None, False) when absent"
-        s = el['attrs'].get('colwidths') or el['attrs'].get('data-colwidths')
-        if not s: return None, False
-        tracks = parse_tracks(s)
-        if len(tracks) != ncols:
-            self.warn(f'colwidths has {len(tracks)} tracks for {ncols} columns; padding with 1fr')
-            tracks = tracks[:ncols] + [('fr', 1.0)] * (ncols - len(tracks))
+        s = el['attrs'].get('colwidths', el['attrs'].get('data-colwidths'))
+        if s is None: return None, False
+        tracks = parse_tracks(s, ncols)
         fixed = sum(v for k, v in tracks if k == 'dxa')
         frs = sum(v for k, v in tracks if k == 'fr')
         rem = max(self.content_w - fixed, 0)
-        dxa = [round(v) if k == 'dxa' else round(v * rem / frs) for k, v in tracks]
+        dxa = [round(v) if k == 'dxa' else round(v / frs * rem) for k, v in tracks]
         return dxa, fixed == 0
 
-    def cell_blocks(self, cell, header):
+    def cell_blocks(self, cell):
         "Render cell blocks; Word requires a final paragraph."
-        content = cell['content']
-        if len(content) == 1 and content[0]['type'] == 'paragraph' and not content[0]['attrs']:
-            jc = [e.jc(val=cell['align'])] if cell['align'] in ('center', 'right') else None
-            return [self.para(self.runs(content[0]['children'], {'b': True} if header else {}), 'compact', jc)]
-        blocks = self.block_nodes(content)
+        blocks = []
+        for node in cell['content']:
+            if node['type'] in _paragraphs:
+                jc = e.jc(val=cell['align']) if cell['align'] else None
+                runs = self._bookmarked_runs(node, b=cell['header'])
+                blocks.append(self.para(runs, 'compact', jc, self.custom_style(node, 'paragraph')))
+            else: blocks.extend(self.block(node))
         if not blocks or blocks[-1].qname != (W, 'p'): blocks.append(e.p())
         return blocks
 
@@ -391,7 +398,7 @@ class Converter(BlockRenderer):
         for header, row in self._table_entries(node):
             trpr = e.trPr(e.cantSplit(val=keep), e.tblHeader() if header else None)
             if row['type'] == 'operation': cells = [tc(0, ncols, self.para(self.tmpl_runs(row, {})))]
-            else: cells = self._table_cells(row, header, spans, tc)
+            else: cells = self._table_cells(row, spans, tc)
             trs.append(e.tr(trpr, cells))
         return self.caption_para(node, 'tbl', node['caption']) + [e.tbl(tblpr, grid, trs), e.p()]
 
@@ -426,7 +433,7 @@ class Converter(BlockRenderer):
 
     def _block(self, node, style, sid):
         kind = node['type']
-        if kind in ('paragraph', 'plain'): return [self.prose(node, style, sid)]
+        if kind in _paragraphs: return [self.prose(node, style, sid)]
         if kind == 'heading': return [self.heading(node, style)]
         if kind == 'block_quote':
             self.bq += 1
@@ -509,16 +516,17 @@ class Converter(BlockRenderer):
         return fields.fields(fields(name) for name in self.bound).bytes()
 
     def _number_heading_styles(self, scheme):
-        "Bind Title and Heading 1–5 to one list. Title's invisible level 0 restarts the count at each h1."
+        "Bind only the heading styles covered by the scheme. A reference document's numbering takes precedence."
         ids = [self.style_ids[f'h{i}'] for i in range(1, 7)]
-        heading = self.doc.styles[ids[1]].element
-        if next(heading.elements(w.NumberingProperties), None) is not None: return
-        def level(i):
-            txt, fmt = scheme[i] if i < len(scheme) else (f'%{i+1}.', 'decimal')
-            return e.lvl(e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=ids[i]) if i < len(ids) else None,
+        self.external_numbering = any(self._heading_num(sid) is not None for sid in ids)
+        if self.external_numbering: return
+        ids = ids[:len(scheme)]
+        def level(i, sid):
+            txt, fmt = scheme[i]
+            return e.lvl(e.start(val=1), e.numFmt(val=fmt), e.pStyle(val=sid),
                 e.suff(val='nothing') if not txt else None, e.lvlText(val=txt), e.lvlJc(val='left'), ilvl=i)
 
-        levels = (level(i) for i in range(9))
+        levels = (level(i, sid) for i, sid in enumerate(ids))
         aid = self.numbering.insert(e.abstractNum(e.multiLevelType(val='multilevel'), levels))
         nid = self.numbering.insert(e.num(e.abstractNumId(val=aid)))
         for i, sid in enumerate(ids):

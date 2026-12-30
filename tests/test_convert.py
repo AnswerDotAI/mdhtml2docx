@@ -71,8 +71,18 @@ Howard and Ruder {#ruder year=2018}
 def test_rich_publication(tmp_path):
     "A publication mixes prose, nested structures, images, notes and math; another reader recovers its content."
     out = tmp_path/'publication.docx'
+    merged_table = md2mdhtml(r'''::: list-table {keep-rows=false}
+* - {: colspan=2} Company
+
+    Director
+  - {: rowspan=2} Signed
+* - Date
+* - {: colspan=abc} Witness
+  - Name
+  - Seal
+:::''')
     src = ('<p>Hello <em>world</em> with <strong>bold</strong> and <strong><em>both</em></strong>.</p>'
-        '<div>Second para: café – 東京…</div><h1 id="top">Title</h1><h2>Sub <em>title</em></h2>'
+        '<div>Second para: café – 東京…</div><h1 id="top">Title</h1><a href="#top"><h2>Sub <em>title</em></h2></a>'
         '<p>Call <code>f(x)</code> or see <a href="https://fast.ai/">fast.ai</a> and <a href="#top">the title</a>.</p>'
         '<blockquote><p>Quoted line.</p><blockquote>Deeper.</blockquote></blockquote>'
         '<pre><code class="language-python">def f(x):\n    return "café 東京"\n</code></pre><pre><code>plain code</code></pre>'
@@ -80,8 +90,8 @@ def test_rich_publication(tmp_path):
         '<ol><li>first</li><li>second</li></ol><ol start="5"><li>fifth<ol start="7"><li>nested</li></ol></li></ol>'
         '<ul class="task-list"><li><input type="checkbox" checked> done</li><li><input type="checkbox"> todo</li></ul>'
         '<table colwidths="10em 2fr 1fr"><thead><tr><th>Feature</th><th>Status</th><th>Notes</th></tr></thead>'
-        '<tbody><tr><td>Tables</td><td>ready</td><td>ok</td></tr></tbody></table>'
-        '<table keep-rows="false"><tr><td rowspan="2">a</td></tr><tr><td colspan="2">bc</td></tr></table>'
+        '<tbody><tr><th align="right"><p>Tables</p><p>Figures</p></th><td>ready</td><td>ok</td></tr></tbody></table>'
+        f'{merged_table}'
         '<table custom-style="Borderless Table" keep-rows="true"><thead><tr><th></th><th></th></tr></thead>'
         '<tbody><tr><td>A:</td><td>one</td></tr><tr><td>B:</td><td>two</td></tr></tbody></table>'
         '<p>H<sub>2</sub>O, E=mc<sup>2</sup>, <del>gone</del>, <mark>hot</mark>, <u>under</u>.</p><hr>'
@@ -96,17 +106,18 @@ def test_rich_publication(tmp_path):
         '<li id="fn-b"><script type="application/vnd.mdhtml.raw" data-format="docx">'
         '<w:p><w:r><w:t>raw note</w:t></w:r></w:p></script></li></ol></section>'
         '<p>Euler: <span class="math inline">e^{i\\pi} + 1 = 0</span> inline.</p>'
-        '<div class="math display">E = mc^2</div><p>Signature follows.<br type="page">Next page.<br>plain break</p>')
+        '<ol><li><input type="checkbox" checked><div class="math display">E = mc^2</div></li></ol>'
+        '<p>Signature follows.<br type="page">Next page.<br>plain break</p>')
     src += md2mdhtml('::: {.details}\n## Details label\n\nDetails body\n:::\n')
     for state in ('fixed', 'open', 'closed'):
         src += (f'<div data-panel data-callout="warning" data-disclosure="{state}"><header>The <em>label</em></header>'
             'Body text<p>More body</p><h3>Actual heading</h3></div>')
     doc = convert(src, out, warnings=['footnote reference #a has no definition; dropped'])
     tree, text = doc.main.xml, pandoc(out)
-    for fragment in ('Hello *world* with **bold** and ***both***.', 'café', '# Sub *title*', '[the title](#top)',
+    for fragment in ('Hello *world* with **bold** and ***both***.', 'café', '# [Sub *title*](#top)', '[the title](#top)',
         '[fast.ai](https://fast.ai/)', '> Quoted line.', '    def f(x):', 'plain code', 'H~2~O', 'E=mc^2^', '~~gone~~',
         '[under]{.underline}', 'definition here', 'continued definition', '![tiny pic](media/', 'nested note', 'raw note',
-        'The note text', r'mc\hat{}2$$', '**Details label**', 'Details body', '## Actual heading'):
+        'Company', 'Director', 'Signed', 'The note text', r'mc\hat{}2$$', '**Details label**', 'Details body', '## Actual heading'):
         assert fragment in text
     assert '↩' not in text and '# Details label' not in text
     assert not any(line.startswith('#') and 'label' in line for line in text.splitlines())
@@ -127,8 +138,10 @@ def test_rich_publication(tmp_path):
     table, merged, blank = tree.elements(w.Table)
     assert [c.width for c in table.elements(w.GridColumn)] == ['2200', '4773', '2387']
     assert len(list(table.elements(w.TableHeader))) == 1 and not list(blank.elements(w.TableHeader))
+    assert xmlpart(out).xpath('//w:p[w:pPr/w:jc[@w:val="right"]]/w:r[w:rPr/w:b]/w:t/text()', namespaces=NS) == ['Tables', 'Figures']
     assert len(list(blank.elements(w.TableRow))) == 2
     assert [s.val for s in tree.elements(w.TableStyle)] == ['TableGrid', 'TableGrid', 'BorderlessTable']
+    assert [len(list(r.elements(w.TableCell))) for r in merged.elements(w.TableRow)] == [2, 3, 3]
     assert [m.val for m in merged.elements(w.VerticalMerge)] == ['restart', None]
     assert next(merged.elements(w.GridSpan)).val == 2 and len(list(merged.elements(w.GridColumn))) == 3
     with pytest.raises(ValueError, match='columns'): mdhtml2docx('<table><tr><td colspan="9360">x</td><td>y</td></tr></table>', tmp_path/'wide.docx')
@@ -144,6 +157,7 @@ def test_rich_publication(tmp_path):
         assert len(note.findall('.//w:footnoteRef', NS)) == 1
         assert all(cell[-1].tag == f'{{{W}}}p' for cell in note.findall('.//w:tc', NS))
     assert xmlpart(out).xpath('//m:oMath/m:r/m:t/text()', namespaces=NS) == ['e^{i\\pi} + 1 = 0', 'E = mc^2']
+    assert xmlpart(out).xpath('//w:p[m:oMathPara]/preceding-sibling::*[1][w:pPr/w:numPr and contains(., "☒")]', namespaces=NS)
 
 
 def test_html_import_and_raw_recovery(tmp_path):
@@ -171,6 +185,9 @@ def test_html_import_and_raw_recovery(tmp_path):
     assert not convert('<template><p>still hidden</p></template>', out).main.xml.count(w.Paragraph)
     warnings = mdhtml2docx('<p><img src="//cdn.example/plot.png" alt="plot"><img src="data:,abc" alt="inline"></p>', out)
     assert len(warnings) == 2 and [h.target for h in checked(out).hyperlinks] == ['//cdn.example/plot.png']
+    for widths in ('0fr 0fr', '1fr', '1fr 2fr 1fr', '50% 50%'):
+        with pytest.raises(ValueError, match='colwidths'):
+            mdhtml2docx(f'<table colwidths="{widths}"><tr><td>A</td><td>B</td></tr></table>', out)
 
 
 @pytest.mark.parametrize('scheme,level2', [('legal', '(%3)'), ('decimal', '%2.%3.')])
@@ -181,31 +198,33 @@ def test_numbered_agreement_and_caption_references(tmp_path, scheme, level2):
         '<p><span id="fig_plot_t">Neighbor</span></p>'
         '<p><span id="tbl-east-coast-average-monthly-net-income">East</span></p>'
         '<table id="tbl-east-coast-average-monthly-net-income-by-year"><caption>Net income</caption><tr><td>2</td></tr></table>'
-        '<h1 id="sec-intro">Intro</h1><h2 id="sec-pay">Payment terms</h2><h3>Confidential Information</h3>'
+        '<h1 id="sec-intro">Intro</h1><h2 id="sec-pay">Payment terms</h2><h3 id="sec-conf">Confidential Information</h3>'
         '<dl><dt id="def-term"><strong>"Term"</strong></dt><dt id="def-ap">Agreement Period</dt><dd>the deal period</dd></dl>'
         '<p>The <span id="def-eff">Effective Date</span> is set.</p>'
+        '<ol><li><p id="fees">Fees</p><p id="due">Due date</p></li></ol>'
+        '<p>See pages <a href="#fees" data-ref="page"></a> and <a href="#due" data-ref="page"></a>.</p>'
         f'<figure id="fig-plot"><img src="{IMAGE}"><figcaption>A plot</figcaption></figure>'
         '<table id="tbl-r"><caption>Results <em>now</em></caption><tr><td>1</td></tr></table>'
         '<div class="math display" id="eq-force">F = ma</div><div class="math display">x = y</div>'
         '<p>See <a href="#sec-pay" data-ref=""></a>, <a href="#sec-intro" data-ref="bare text"></a>, '
         '<a href="#sec-pay" data-ref="">Clause</a>, <a href="#sec-pay" data-ref="bare page"></a> and '
-        '<span data-refs=""><a href="#sec-intro" data-ref=""></a><a href="#sec-pay" data-ref=""></a></span>. '
+        '<span data-refs=""><a href="#sec-conf" data-ref=""></a><a href="#sec-pay" data-ref=""></a></span>. '
         '<a href="#def-term" data-ref=""></a><a href="#def-eff" data-ref=""></a><a href="#def-ap" data-ref="page"></a>; '
         '<a href="#fig-plot" data-ref=""></a><a href="#tbl-r" data-ref="bare"></a> '
         '<span data-refs=""><a href="#fig-plot" data-ref=""></a><a href="#tbl-r" data-ref=""></a></span>. '
         '<a href="#eq-force" data-ref=""></a>, <a href="#eq-force" data-ref="bare"></a>, '
         'and <a href="#eq-force" data-ref="page"></a>.</p>')
     doc = convert(src, out, number_headings=scheme, reftypes=dict(fig=('Item', 'Items'), tbl=('Item', 'Items')))
-    expected = {r'REF sec_pay \w \h', r'REF sec_intro \h', r'PAGEREF sec_pay \h', r'REF def_term \h', r'REF def_eff \h',
+    expected = {r'PAGEREF fees \h', r'PAGEREF due \h', r'REF sec_pay \w \h', r'REF sec_intro \h', r'PAGEREF sec_pay \h', r'REF def_term \h', r'REF def_eff \h',
         r'PAGEREF def_ap \h', r'SEQ Figure \* ARABIC', r'SEQ Table \* ARABIC', r'REF fig_plot_n \h', r'REF tbl_r_n \h',
         r'SEQ Equation \* ARABIC', r'REF eq_force_n \h', r'PAGEREF eq_force \h', r'REF fig_plot_t \h', r'REF tbl_r_t \h'}
     assert set(fields(doc)) >= expected and r'REF fig_plot \w \h' not in fields(doc)
     for fragment in ('Section ', 'Sections ', 'Clause ', 'Effective Date', 'A plot', 'Results ', 'Item ', 'Equation '): assert fragment in doc.story.text
     assert 'Figures' not in doc.story.text
-    assert {b.name for b in doc.main.xml.elements(w.BookmarkStart)} >= {'def_term', 'def_eff', 'fig_plot', 'tbl_r_n', 'eq_force', 'eq_force_n'}
     assert fields(doc).count(r'SEQ Equation \* ARABIC') == 1 and not any(f.startswith('SEQ Item ') for f in fields(doc))
     names = [b.name for b in doc.main.xml.elements(w.BookmarkStart)]
-    assert len(names) == len(set(names)) and {'fig_plot_t', 'fig_plot_t_', 'tbl_r_t'} <= set(names)
+    assert len(names) == len(set(names))
+    assert {'fees', 'due', 'def_term', 'def_eff', 'fig_plot', 'tbl_r_n', 'eq_force', 'eq_force_n', 'fig_plot_t', 'fig_plot_t_', 'tbl_r_t'} <= set(names)
     assert xmlpart(out).xpath('//w:bookmarkStart[@w:name="fig_plot_t"]/following-sibling::w:r[1]/w:t/text()', namespaces=NS) == ['A plot']
     assert next(doc.main.xml.elements(namespaces['wp'].DocProperties)).description == 'A plot'
     assert doc.part('DocumentSettingsPart').xml.count(w.UpdateFieldsOnOpen) == 1
@@ -220,11 +239,12 @@ def test_numbered_agreement_and_caption_references(tmp_path, scheme, level2):
     saved = out.read_bytes()
     for invalid, message in (
         ('<p><a href="#nope" data-ref=""></a></p>', '#nope'),
+        ('<h1 id="sec-title">Title</h1><p><a href="#sec-title" data-ref=""></a></p>', '#sec-title.*no number'),
         ('<h2 id="z-a">Unknown type</h2><p><a href="#z-a" data-ref=""></a></p>', "reference type 'z'"),
         ('<p><a href="#sec-pay" data-ref="page text"></a></p>', 'conflicting data-ref'),
         ('<div id="d-x"><p>hi</p></div><p><a href="#d-x" data-ref=""></a></p>', '#d-x'),
         ('<div class="math display" id="eq-a">x</div><p><a href="#eq-a" data-ref="text"></a></p>', 'equation source')):
-        with pytest.raises(ValueError, match=message): mdhtml2docx(invalid, out)
+        with pytest.raises(ValueError, match=message): mdhtml2docx(invalid, out, number_headings=scheme)
         assert out.read_bytes() == saved
 
 
@@ -255,7 +275,9 @@ def test_reference_composition_and_reuse(tmp_path):
         '<ul><li>listed</li></ul><pre><code class="language-python">def f(x):\n    return x\n</code></pre>'
         '<p><a href="#sec-a" data-ref=""></a></p>'
         f'<section class="footnotes"><ol><li id="fn-a"><p>Before {content}</p></li></ol></section>')
-    doc = convert(src, reference, reference=[built, 'dracula', *refs], number_headings='legal')
+    scheme = {'%1.': 'upperRoman', '%2.': 'decimal'}
+    doc = convert(src, reference, reference=[built, 'dracula', *refs], number_headings=scheme)
+    assert not list(doc.styles['Heading2'].element.elements(w.NumberingProperties))
     for cls, attr in ((w.NumberingInstance, 'number_id'), (w.AbstractNum, 'abstract_number_id')):
         ids = [getattr(n, attr) for n in doc.part('NumberingDefinitionsPart').xml.elements(cls)]
         assert len(ids) == len(set(ids))
@@ -268,7 +290,7 @@ def test_reference_composition_and_reuse(tmp_path):
     assert any(s.val.startswith('HlKeyword') for s in doc.main.xml.elements(w.RunStyle))
     theme = theme_ref('dracula', tmp_path/'dracula.docx')
     checked(theme)
-    convert(src, out, reference=[built, theme, *refs], number_headings='legal')
+    convert(src, out, reference=[built, theme, *refs], number_headings=scheme)
     assert canonical(xmlpart(out, 'styles')) == canonical(xmlpart(reference, 'styles'))
     doc.part('NumberingDefinitionsPart').xml.root.append_xml(b'\n<!-- retain cleanup marker -->\n')
     doc.part('NumberingDefinitionsPart').xml.root(e.numIdMacAtCleanup(val=42))
@@ -345,11 +367,12 @@ def test_unnumbered_unlisted_headings(tmp_path):
     src = md2mdhtml(
         '## Preface {#sec-pre .unnumbered}\n\n## Body {#sec-body}\n\n'
         '<ul><li class="unnumbered"><h2>Nested</h2></li></ul>\n\n'
-        '::: {.output .unlisted .unnumbered}\n### Sub {#sec-sub}\n:::\n\nSee [@sec-pre] and [@sec-body].\n')
+        '::: {.output .unlisted .unnumbered}\n### Sub {#sec-sub}\n:::\n\n## Appendix {#sec-app .unlisted}\n\nSee [@sec-app], [@sec-pre] and [@sec-body].\n')
     out = tmp_path/'headings.docx'
     doc = convert(src, out, number_headings='decimal')
     root = xmlpart(out)
     assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="Heading1" and w:pPr/w:numPr/w:numId/@w:val="0"]//w:t/text()', namespaces=NS) == ['Preface', 'Nested']
     assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="Heading1" and not(w:pPr/w:numPr)]//w:t/text()', namespaces=NS) == ['Body']
     assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="BodyText" and .//w:bookmarkStart/@w:name="sec_sub"]//w:r[w:rPr/w:b]/w:t/text()', namespaces=NS) == ['Sub']
-    assert {r'REF sec_pre \h', r'REF sec_body \w \h'} <= set(fields(doc))
+    assert root.xpath('//w:p[w:pPr/w:pStyle/@w:val="BodyText" and w:pPr/w:numPr/w:ilvl/@w:val="1"]//w:t/text()', namespaces=NS) == ['Appendix']
+    assert {r'REF sec_pre \h', r'REF sec_app \w \h', r'REF sec_body \w \h'} <= set(fields(doc))
