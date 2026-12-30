@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.15
+
+### Breaking Changes
+
+- Preserve merged tables and list markers in Word and reject invalid column widths ([#31](https://github.com/AnswerDotAI/mdhtml2docx/pull/31)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.14
 
 ### New Features
