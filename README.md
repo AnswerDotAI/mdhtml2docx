@@ -38,7 +38,7 @@ The exporter supports these elements:
 - External links and internal links through bookmarks.
 - Images from local files, embedded with their dimensions. Remote image URLs become links.
 - Bullet and numbered lists, including nesting, `start`, and task-list checkboxes.
-- Pipe and grid tables, including row and column spans and header rows.
+- Pipe tables, `::: list-table` blocks and HTML tables, including row and column spans and header rows.
 - Definition lists and footnotes.
 
 A `details` div becomes its label as a bold line above the body. It does not become a numbered heading or retain its collapsible behavior.
@@ -120,13 +120,15 @@ A missing target id raises a conversion error. A reference type with no defined 
 
 ### Heading numbering
 
-Number fields require numbered headings. If your reference docx already numbers its heading styles, the converter leaves that numbering unchanged.
+Number fields require numbered headings. Both built-in schemes leave the title unnumbered. Cite its text with `[@sec-title]{ref=text}` or its page with `[@sec-title]{ref=page}`. If your reference docx already numbers its heading styles, Word supplies the numbers instead.
 
 The shared reference index resolves `number_headings` against document metadata. Numeric heading references infer decimal numbering when no scheme is supplied. You can select a scheme explicitly:
 
 - `'legal'` uses 1. / (a) / (i) numbering.
 - `'decimal'` uses 1. / 1.1. / 1.1.1. numbering.
-- A `{lvlText: numFmt}` dictionary supplies a custom scheme, with one entry per heading level from h1 down. Level 0 is the h1 title with an empty `lvlText`. `%2` is the h2 counter.
+- A `{lvlText: numFmt}` dictionary supplies a custom scheme from h1 down. Give h1 an empty `lvlText` for an unnumbered title. `%2` is the h2 counter. Deeper levels omitted from the scheme stay unnumbered.
+
+Use `{.unlisted}` to omit a heading from the Word outline without changing its numbering. Use `{.unnumbered}` to omit the number without changing the outline.
 
 The named schemes come from mdhtml's `SCHEMES`. The custom dictionary uses the same format as mdhtml.
 

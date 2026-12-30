@@ -5,6 +5,7 @@ Builders emit children in caller order; `oxml` sorts them into OOXML schema orde
 # - order: 4
 # - title: WordprocessingML helpers
 import re
+from mdhtml.export import parse_colwidths
 from oxml import E, e, namespace_uris
 
 __all__ = ['W', 'R', 'WP', 'A', 'PIC', 'NS', 'E', 'e', 'twips', 'parse_tracks']
@@ -23,11 +24,12 @@ def twips(
 ) -> int:   # Equivalent length in twips (1/20 pt)
     "Convert a CSS length string to integer twips (e.g. `'10em'` -> `2200`); raises `ValueError` on unknown units."
     m = re.fullmatch(r'([\d.]+)\s*([a-z]+)', s.strip())
-    if not m or m[2] not in UNITS: raise ValueError(f'unsupported length: {s!r}')
+    if not m or m[2] not in UNITS: raise ValueError(f"DOCX colwidths: unsupported length {s!r}. Use {', '.join(UNITS)} or fr.")
     return round(float(m[1]) * UNITS[m[2]])
 
 def parse_tracks(
     s: str, # Whitespace-separated `colwidths` track list (e.g. `'10em 3fr 7fr'`)
+    columns: int | None = None, # Logical column count when parsing a table
 ) -> list[tuple[str, int | float]]: # `('dxa', twips)` or `('fr', share)` tuples
     """Parse a `colwidths` track list into `('dxa', twips)` and `('fr', share)` tuples.
 
@@ -35,7 +37,4 @@ def parse_tracks(
     assert parse_tracks('10em 3fr 7fr') == [('dxa', 2200), ('fr', 3.0), ('fr', 7.0)]
     ```
     """
-    def _track(tok):
-        m = re.fullmatch(r'([\d.]+)fr', tok)
-        return ('fr', float(m[1])) if m else ('dxa', twips(tok))
-    return [_track(t) for t in s.split()]
+    return [('dxa', twips(tok)) if weight is None else ('fr', weight) for tok, weight in parse_colwidths(s, columns)]
