@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.1.16
+
+### Bug Fixes
+
+- Export Word cross-references and footnotes with mdhtml 0.3.3 ([#32](https://github.com/AnswerDotAI/mdhtml2docx/pull/32)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.15
 
 ### Breaking Changes
