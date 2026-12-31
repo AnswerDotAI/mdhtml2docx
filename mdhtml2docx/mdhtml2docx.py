@@ -18,7 +18,7 @@ from oxml import Document, Tree, bookmark_name, emu, field, w
 from .styles import STYLE_MAP, theme_styles
 from .styles import ref_path as _refpath
 from .wml import *
-from .hilite import segments, tokenize
+from .hilite import segments, _segments as _hl
 
 __all__ = ['mdhtml2docx', 'mustache_fields']
 
@@ -34,8 +34,8 @@ _paragraphs = 'paragraph', 'image_block', 'plain'
 def _reference(reference):
     "Return the base document (`None` for the bundled template) and the style contributors in merge order."
     if isinstance(reference, (list, tuple)): return reference[0], reference[1:]
-    if reference is None: return None, ['github_light'] if tokenize else []
-    if isinstance(reference, str) and tokenize:
+    if reference is None: return None, ['github_light'] if _hl else []
+    if isinstance(reference, str) and _hl:
         from fastpylight import themes
         if reference in themes(): return None, [reference]
     return reference, []
@@ -240,7 +240,6 @@ class Converter(BlockRenderer):
         if tag in self.INLINE_FMT: out = self.runs(node['children'], fmt | self.INLINE_FMT[tag])
         elif kind == 'code': out = self.text_runs(node['text'], fmt | {'rstyle': self.style_ids['codeinline']})
         elif kind == 'link': out = self.link(node['url'], node['children'], fmt)
-        elif kind == 'reference': out = self.runs(self._reference_parts(node), fmt)
         elif kind == 'footnote_ref': out = self.fnref(node['label'])
         elif kind == 'span':
             sid = self.custom_style(node, 'character')
@@ -518,8 +517,7 @@ class Converter(BlockRenderer):
     def _number_heading_styles(self, scheme):
         "Bind only the heading styles covered by the scheme. A reference document's numbering takes precedence."
         ids = [self.style_ids[f'h{i}'] for i in range(1, 7)]
-        self.external_numbering = any(self._heading_num(sid) is not None for sid in ids)
-        if self.external_numbering: return
+        if any(self._heading_num(sid) is not None for sid in ids): return True
         ids = ids[:len(scheme)]
         def level(i, sid):
             txt, fmt = scheme[i]
@@ -534,6 +532,7 @@ class Converter(BlockRenderer):
             ppr = st.child(w.StyleParagraphProperties)
             if ppr is None: ppr = st(e.pPr())
             ppr(e.numPr(e.ilvl(val=i), e.numId(val=nid)))
+        return False
 
     def _update_styles(self):
         "Complete the live styles part with custom-style stubs and control placeholders."
@@ -549,11 +548,11 @@ class Converter(BlockRenderer):
 
     def to_docx(self, document, index, dest):
         self.index = index
-        if scheme := index.number_headings: self._number_heading_styles(scheme)
+        external = self._number_heading_styles(scheme) if (scheme := index.number_headings) else False
         self.warnings.extend(document.warnings)
-        self.fndefs = document.footnotes
+        self.fndefs = index.footnotes(document, external_numbering=external)
         for note in list(self.doc.footnotes): note.delete()
-        blocks = self.block_nodes(document.blocks)
+        blocks = self.block_nodes(index.blocks(document, external_numbering=external))
         self.doc.main.replace(_partxml.document(e.body(blocks, self.sectpr)).bytes())
         if self.bound: self.doc.set_custom_xml(self.BIND_ID, self.bind_item_xml(), schema_uri=self.BIND_NS)
         self._update_styles()
