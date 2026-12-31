@@ -14,11 +14,12 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
 ]
 
-dependencies = ["mdhtml>=0.3.0", "oxml>=0.1.14"]
+dependencies = ["mdhtml>=0.3.3", "oxml>=0.1.14"]
 version = "0.1.16"
 
 [project.optional-dependencies]
 dev = [
+  "fastpylight>=0.1.23",
   "lxml",
   "pytest",
   "fastship",

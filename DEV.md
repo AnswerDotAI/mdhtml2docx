@@ -2,7 +2,7 @@
 
 ## Input and output trees
 
-`mdhtml2docx` consumes the native mdhtml `Document` API. `import_mdhtml` accepts a document or imports symbolic MDHTML through the shared HTML5 importer. Converter code reads semantic dictionary snapshots from `Document.blocks` and `Document.footnotes`. It performs no HTML grouping, raw-data decoding, target discovery, or reference-token parsing. `ReferenceIndex.plan` supplies validated target kinds, variants, prefixes, and group separators for live Word fields.
+`mdhtml2docx` consumes the native mdhtml `Document` API. `import_mdhtml` accepts a document or imports symbolic MDHTML through the shared HTML5 importer. `Document.prepare()` returns a prepared document and a `ReferenceIndex`. The converter reads `index.blocks(document)` and `index.footnotes(document)` with validated target kinds, variants, prefixes and group separators for live Word fields. It performs no HTML grouping, raw-data decoding, target discovery or reference-token parsing.
 
 Use `oxml.e` for WordprocessingML and configured `oxml.E` factories for math and custom namespaces. Generated blocks remain detached `oxml.XML` expressions until assembly. Table cells end with paragraphs, and footnote blocks include their reference marks. Parsed raw payloads and reference elements become namespace-preserving snapshots when inserted into expressions.
 
